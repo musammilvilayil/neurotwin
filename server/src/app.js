@@ -114,25 +114,33 @@ app.post('/api/patients', authenticate, allow('admin', 'doctor'), ah(async (req,
   res.status(201).json(p);
 }));
 
+// Patients and caregivers only ever see notes shared with them.
+const visibleNotes = (user) => (['patient', 'caregiver'].includes(user.role) ? { visibility: 'patient' } : {});
+
 app.get('/api/patients/:id/overview', authenticate, ah(async (req, res) => {
   if (!(await canAccess(req, req.params.id))) return res.status(403).json({ error: 'Not authorized for this patient' });
   const [patient, analyses, twin, notes] = await Promise.all([
     Patient.findById(req.params.id).populate('assignedDoctor', 'name'),
-    Analysis.find({ patient: req.params.id }).sort({ createdAt: -1 }).limit(12),
+    Analysis.find({ patient: req.params.id }).populate('session', 'sourceName samplingRate createdAt').sort({ createdAt: -1 }).limit(12),
     TwinSnapshot.findOne({ patient: req.params.id }).sort({ date: -1 }),
-    ClinicalNote.find({ patient: req.params.id, ...(req.user.role === 'patient' || req.user.role === 'caregiver' ? { visibility: 'patient' } : {}) }).populate('author', 'name').sort({ createdAt: -1 })
+    ClinicalNote.find({ patient: req.params.id, ...visibleNotes(req.user) }).populate('author', 'name').sort({ createdAt: -1 })
   ]);
   if (!patient) return res.status(404).json({ error: 'Patient not found' });
   await audit(req, 'patient.viewed', patient._id);
 
   const maxScore = analyses[0]?.confidence ?? analyses[0]?.probabilities?.maxSeizureScore ?? 0;
-  const threshold = analyses[0]?.probabilities?.threshold ?? 0.65;
+  const threshold = analyses[0]?.probabilities?.threshold ?? 0.6;
   const isElevated = maxScore >= threshold;
   const wellnessScore = Math.max(15, Math.min(99, Math.round((1 - Math.min(1, maxScore)) * 100)));
   const plainSummary = isElevated
     ? 'Recent EEG monitoring detected transient epileptiform burst patterns. Your clinical care team has been notified for review.'
     : 'Recent EEG monitoring indicates a stable baseline rhythm with no high-confidence seizure discharges detected.';
-  const wellness = {
+  const wellness = !analyses.length ? {
+    score: null,
+    summary: 'No EEG recording has been analysed yet, so there is nothing to summarise.',
+    status: 'No recordings yet',
+    lastAssessment: null
+  } : {
     score: wellnessScore,
     summary: plainSummary,
     status: isElevated ? 'Review Recommended' : 'Optimal Brain Wave Stability',
@@ -287,7 +295,7 @@ app.post('/api/eeg/upload', authenticate, allow('doctor', 'admin'), upload.singl
     await TwinSnapshot.create({
       patient: req.body.patientId,
       sourceAnalysis: a._id,
-      trend: 'monitor',
+      trend: result.summary.confirmed_seizure_windows > 0 ? 'monitor' : 'stable',
       state: { lastUpload: req.file.originalname, modelState: 'Trained research model', maxSeizureScore: result.summary.max_score, clinicalAction: 'Clinician review required; not a diagnosis.' }
     });
     await audit(req, 'eeg.inferred', s._id, { name: req.file.originalname });
@@ -346,7 +354,7 @@ app.get('/api/analyses/:id', authenticate, ah(async (req, res) => {
 
 app.get('/api/analyses/:id/report', authenticate, ah(async (req, res) => {
   const analysis = await Analysis.findById(req.params.id)
-    .populate('patient')
+    .populate({ path: 'patient', populate: { path: 'assignedDoctor', select: 'name' } })
     .populate('session');
   if (!analysis) return res.status(404).json({ error: 'Analysis not found' });
   if (!(await canAccess(req, analysis.patient?._id || analysis.patient))) {
@@ -355,7 +363,7 @@ app.get('/api/analyses/:id/report', authenticate, ah(async (req, res) => {
 
   const [twin, notes, totalAnalyses] = await Promise.all([
     TwinSnapshot.findOne({ patient: analysis.patient._id }).sort({ date: -1 }),
-    ClinicalNote.find({ patient: analysis.patient._id }).populate('author', 'name').sort({ createdAt: -1 }),
+    ClinicalNote.find({ patient: analysis.patient._id, ...visibleNotes(req.user) }).populate('author', 'name').sort({ createdAt: -1 }),
     Analysis.countDocuments({ patient: analysis.patient._id })
   ]);
 
@@ -368,8 +376,7 @@ app.get('/api/analyses/:id/report', authenticate, ah(async (req, res) => {
     analysis,
     twin,
     notes,
-    totalAnalyses,
-    clinicianName: req.user.name
+    totalAnalyses
   }, res);
 }));
 
@@ -394,8 +401,7 @@ app.get('/api/admin/users', authenticate, allow('admin'), ah(async (_, res) => {
 }));
 
 app.patch('/api/admin/users/:id/role', authenticate, allow('admin'), ah(async (req, res) => {
-  const allowedRoles = ['admin', 'doctor', 'patient', 'caregiver'];
-  if (!allowedRoles.includes(req.body.role)) return res.status(400).json({ error: 'Invalid user role' });
+  if (!User.schema.path('role').enumValues.includes(req.body.role)) return res.status(400).json({ error: 'Invalid user role' });
   const u = await User.findById(req.params.id);
   if (!u) return res.status(404).json({ error: 'User not found' });
   u.role = req.body.role;
@@ -418,80 +424,66 @@ app.post('/api/eeg/simulate', authenticate, allow('doctor', 'admin'), ah(async (
   if (!patientId) return res.status(400).json({ error: 'Patient ID is required' });
   if (!(await canAccess(req, patientId))) return res.status(403).json({ error: 'Not authorized for this patient' });
 
-  const isSeizure = req.body.mode === 'seizure';
-  const sourceName = isSeizure ? 'physionet_chb02_seizure_sim.edf' : 'physionet_normal_baseline_sim.edf';
-  const samplingRate = 128;
-  const channelList = [
-    'FP1-F7', 'F7-T7', 'T7-P7', 'P7-O1', 'FP2-F8', 'F8-T8', 'T8-P8', 'P8-O2',
-    'FP1-F3', 'F3-C3', 'C3-P3', 'P3-O1', 'FP2-F4', 'F4-C4', 'C4-P4', 'P4-O2',
-    'FZ-CZ', 'CZ-PZ'
-  ];
+  const mode = req.body.mode;
+  if (!['normal', 'seizure'].includes(mode)) return res.status(400).json({ error: "Mode must be 'normal' or 'seizure'" });
 
-  const durationSec = 15;
-  const samples = durationSec * samplingRate;
-  const multichannel = channelList.map((ch, chIdx) => {
-    const wave = [];
-    for (let i = 0; i < samples; i++) {
-      const t = i / samplingRate;
-      let val = Math.sin(2 * Math.PI * 10 * t) * 0.4 + Math.sin(2 * Math.PI * 3 * t) * 0.3;
-      if (isSeizure && chIdx < 6 && t > 3 && t < 12) {
-        val += Math.sin(2 * Math.PI * 3.5 * t) * 1.8 + (Math.random() - 0.5) * 0.8;
-      } else {
-        val += (Math.random() - 0.5) * 0.15;
-      }
-      wave.push(Math.round(val * 1000) / 1000);
-    }
-    return wave;
-  });
-
-  const timeline = [];
-  const numWindows = 10;
-  for (let w = 0; w < numWindows; w++) {
-    const startSec = w * 10;
-    const score = isSeizure && (w >= 1 && w <= 4) ? Math.min(0.99, 0.82 + Math.random() * 0.16) : Math.max(0.01, 0.04 + Math.random() * 0.08);
-    const confirmed = isSeizure && w >= 2 && w <= 4;
-    timeline.push({ start_seconds: startSec, score: Math.round(score * 1000) / 1000, confirmed_seizure: confirmed });
+  let ml;
+  try {
+    ml = await fetch(`${process.env.ML_SERVICE_URL || 'http://localhost:8001'}/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+      signal: AbortSignal.timeout(120000)
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError') throw error;
+    return res.status(503).json({ error: 'ML service unavailable. Start it to run a simulation; no result was saved.' });
   }
+  const result = await ml.json();
+  if (!ml.ok) return res.status(ml.status).json({ error: result.detail?.message || 'ML inference failed' });
 
-  const maxScore = Math.max(...timeline.map(t => t.score));
+  const sourceName = `Synthetic EEG (${mode === 'seizure' ? 'seizure pattern' : 'normal background'})`;
+  const eventFound = result.summary.confirmed_seizure_windows > 0;
   const s = await EEGSession.create({
     patient: patientId,
     uploadedBy: req.user.id,
     sourceName,
+    synthetic: true,
     status: 'processed',
-    samplingRate,
-    channels: channelList.length,
-    preprocessing: { pipeline: 'MNE EEG pick, 0.5-40 Hz bandpass, 128 Hz resample, z-score', state: 'complete' }
+    samplingRate: result.sampling_rate,
+    channels: result.channels.length,
+    preprocessing: { pipeline: 'Synthetic signal, 0.5–40 Hz bandpass, 128 Hz resample, z-score', state: 'complete' }
   });
 
   const a = await Analysis.create({
     patient: patientId,
     session: s._id,
-    label: isSeizure ? 'Seizure anomaly detected - clinical review recommended' : 'Normal / baseline EEG pattern',
-    confidence: maxScore,
-    probabilities: { maxSeizureScore: maxScore, threshold: 0.65 },
-    timeline,
-    waveform: multichannel[0].slice(0, 1280),
-    multichannel_waveform: multichannel.map(row => row.slice(0, 1280)),
-    explanation: [isSeizure ? 'Temporal focal spike-wave discharges detected across FP1-F7 and T7-P7.' : 'Normal background rhythm. No sustained epileptiform anomalies detected.'],
-    modelVersion: 'chbmit-multiscale_cnn-v2',
-    modelState: 'trained_research_model'
+    label: `Synthetic demo: ${eventFound ? 'model flagged a seizure-like interval' : 'no sustained seizure-like interval flagged'}`,
+    confidence: result.summary.max_score,
+    probabilities: { maxSeizureScore: result.summary.max_score, threshold: result.summary.threshold },
+    timeline: result.timeline,
+    waveform: result.waveform,
+    multichannel_waveform: result.multichannel_waveform,
+    explanation: [result.notice],
+    modelVersion: result.model_version || 'artifact-backed',
+    modelState: result.model_state
   });
 
   await TwinSnapshot.create({
     patient: patientId,
     sourceAnalysis: a._id,
-    trend: isSeizure ? 'monitor' : 'stable',
+    trend: eventFound ? 'monitor' : 'stable',
     state: {
       lastUpload: sourceName,
+      synthetic: true,
       modelState: 'Trained research model',
-      maxSeizureScore: maxScore,
-      clinicalAction: isSeizure ? 'Clinician review required; epileptiform bursts detected.' : 'Stable baseline rhythm; continue monitoring.'
+      maxSeizureScore: result.summary.max_score,
+      clinicalAction: 'Synthetic demo recording; no clinical action.'
     }
   });
 
-  await audit(req, 'eeg.simulated', s._id, { mode: isSeizure ? 'seizure' : 'normal' });
-  res.status(201).json({ session: s, analysis: a, notice: 'Simulated EEG analysis processed successfully.' });
+  await audit(req, 'eeg.simulated', s._id, { mode });
+  res.status(201).json({ session: s, analysis: a, notice: result.notice });
 }));
 
 app.use((error, req, res, next) => {

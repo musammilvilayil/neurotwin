@@ -163,7 +163,7 @@ export function Overview({
               <div>
                 <div className="row" style={{ gap: 8 }}>
                   <h2 style={{ fontSize: 16, fontWeight: 650 }}>Subject Continuity & Wellness Summary</h2>
-                  <Badge tone={overview.wellness.status === 'Stable' ? 'success' : 'warning'} dot>
+                  <Badge tone={overview.wellness.score == null ? 'neutral' : overview.wellness.status === 'Review Recommended' ? 'warning' : 'success'} dot>
                     {overview.wellness.status || 'Monitored'}
                   </Badge>
                 </div>
@@ -178,7 +178,7 @@ export function Overview({
                   Continuity Index
                 </div>
                 <div className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--primary)' }}>
-                  {overview.wellness.score ?? 88}/100
+                  {overview.wellness.score == null ? '—' : `${overview.wellness.score}/100`}
                 </div>
               </div>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notes')}>
@@ -388,7 +388,7 @@ export function Overview({
           <Card>
             <CardHead
               title="ML Inference Service"
-              subtitle="FastAPI PyTorch microservice telemetry"
+              subtitle="FastAPI TensorFlow microservice telemetry"
               right={
                 <Badge tone={modelReady ? 'success' : 'warning'} dot>
                   {modelReady ? 'Online' : 'Degraded'}

@@ -1,3 +1,5 @@
+import http from 'node:http';
+import zlib from 'node:zlib';
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
@@ -380,4 +382,129 @@ test('22. GET /api/analyses/:id/report: generates valid clinical research PDF re
   assert.ok(Buffer.isBuffer(res.body));
   assert.ok(res.body.length > 500, 'PDF buffer is too small to be valid');
   assert.equal(res.body.subarray(0, 4).toString(), '%PDF', 'Buffer does not begin with %PDF header');
+});
+
+// Text drawn in a PDFKit file: inflate its streams, then join the hex strings.
+const pdfText = (buffer) => {
+  const raw = buffer.toString('latin1');
+  let text = '';
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    try {
+      const content = zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
+      for (const line of content.matchAll(/\[(.*?)\] TJ/g)) {
+        text += [...line[1].matchAll(/<([0-9a-f]*)>/gi)].map((h) => Buffer.from(h[1], 'hex').toString('latin1')).join('') + '\n';
+      }
+    } catch { /* not a compressed text stream */ }
+  }
+  return text;
+};
+
+test('22b. PDF report: clinician-only notes are left out for patients and caregivers', async () => {
+  const analysis = await Analysis.findOne({ patient: seededPatient._id });
+  const base = { patient: seededPatient._id, author: seededPatient.assignedDoctor };
+  const added = await ClinicalNote.create([
+    { ...base, body: 'SharedReportNote', visibility: 'patient', createdAt: new Date(Date.now() + 1000) },
+    { ...base, body: 'HiddenReportNote', visibility: 'clinical', createdAt: new Date(Date.now() + 2000) }
+  ]);
+
+  for (const [role, seesHidden] of [['doctor', true], ['admin', true], ['patient', false], ['caregiver', false]]) {
+    const res = await request(app)
+      .get(`/api/analyses/${analysis._id}/report`)
+      .set('Authorization', `Bearer ${tokens[role]}`);
+    assert.equal(res.status, 200, role);
+    const text = pdfText(res.body);
+    assert.ok(text.includes('SharedReportNote'), `${role} should see the shared note`);
+    assert.equal(text.includes('HiddenReportNote'), seesHidden, `${role} and the clinician-only note`);
+  }
+  await ClinicalNote.deleteMany({ _id: { $in: added.map((n) => n._id) } });
+});
+
+test('22c. PDF report: a lone high window is not reported as a detected pattern', async () => {
+  const run = async (timeline) => {
+    const analysis = await Analysis.create({
+      patient: seededPatient._id, confidence: 0.9, modelState: 'trained_research_model',
+      probabilities: { threshold: 0.6, maxSeizureScore: 0.9 }, timeline
+    });
+    const res = await request(app).get(`/api/analyses/${analysis._id}/report`).set('Authorization', `Bearer ${tokens.patient}`);
+    await analysis.deleteOne();
+    return pdfText(res.body);
+  };
+  const lone = await run([{ start_seconds: 0, score: 0.9, confirmed_seizure: false }, { start_seconds: 10, score: 0.1, confirmed_seizure: false }]);
+  assert.ok(lone.includes('HIGH WINDOW, NO CONFIRMED EVENT'));
+  assert.ok(!lone.includes('Event 1'));
+  assert.ok(lone.includes('Dr. Maya Rao'), 'assigned clinician is shown, not the person downloading');
+
+  const event = await run([{ start_seconds: 0, score: 0.9, confirmed_seizure: true }, { start_seconds: 10, score: 0.8, confirmed_seizure: true }]);
+  assert.ok(event.includes('SEIZURE-LIKE PATTERN DETECTED'));
+  assert.ok(event.includes('Event 1'));
+});
+
+test('22d. Patient overview: no wellness score without recordings, and recordings carry their name', async () => {
+  const empty = await Patient.create({ fullName: 'No Recordings', mrn: 'NT-EMPTY', assignedDoctor: seededPatient.assignedDoctor });
+  const overview = (id) => request(app).get(`/api/patients/${id}/overview`).set('Authorization', `Bearer ${tokens.doctor}`);
+  assert.equal((await overview(empty._id)).body.wellness.score, null);
+
+  const session = await EEGSession.create({ patient: empty._id, sourceName: 'night.edf' });
+  await Analysis.create({ patient: empty._id, session: session._id, confidence: 0.2, modelState: 'trained_research_model' });
+  const { body } = await overview(empty._id);
+  assert.equal(body.wellness.score, 80);
+  assert.equal(body.analyses[0].session.sourceName, 'night.edf');
+  await Promise.all([Analysis.deleteMany({ patient: empty._id }), session.deleteOne(), empty.deleteOne()]);
+});
+
+test('22e. Admin can assign hospital roles but not unknown ones', async () => {
+  const staff = await User.create({ name: 'Role Test', username: 'role.test', email: 'role.test@neurotwin.demo', role: 'nurse' });
+  const set = (role) => request(app).patch(`/api/admin/users/${staff._id}/role`).set('Authorization', `Bearer ${tokens.admin}`).send({ role });
+  assert.equal((await set('pharmacist')).body.role, 'pharmacist');
+  assert.equal((await set('superuser')).status, 400);
+  await staff.deleteOne();
+});
+
+test('23. POST /api/eeg/simulate: stores the ML service result and labels it synthetic', async () => {
+  const modes = [];
+  const ml = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      modes.push([req.url, JSON.parse(body).mode]);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        model_state: 'trained_research_model', model_version: 'stub-model', sampling_rate: 128, channels: ['FP1-F7', 'F7-T7'],
+        waveform: [0.1, 0.2], multichannel_waveform: [[0.1], [0.2]],
+        timeline: [{ start_seconds: 0, score: 0.71234, confirmed_seizure: true }, { start_seconds: 10, score: 0.65, confirmed_seizure: true }],
+        summary: { max_score: 0.71234, confirmed_seizure_windows: 2, threshold: 0.6 },
+        synthetic: true, notice: 'Synthetic EEG signal'
+      }));
+    });
+  });
+  await new Promise((resolve) => ml.listen(0, '127.0.0.1', resolve));
+  const previousUrl = process.env.ML_SERVICE_URL;
+  const simulate = (mode) => request(app)
+    .post('/api/eeg/simulate')
+    .set('Authorization', `Bearer ${tokens.doctor}`)
+    .send({ patientId: String(seededPatient._id), mode });
+
+  try {
+    process.env.ML_SERVICE_URL = `http://127.0.0.1:${ml.address().port}`;
+    const res = await simulate('seizure');
+    assert.equal(res.status, 201);
+    assert.deepEqual(modes, [['/simulate', 'seizure']]);
+    assert.equal(res.body.analysis.confidence, 0.71234);
+    assert.equal(res.body.analysis.modelVersion, 'stub-model');
+    assert.equal(res.body.analysis.probabilities.threshold, 0.6);
+    assert.equal(res.body.session.synthetic, true);
+    assert.match(res.body.session.sourceName, /^Synthetic EEG/);
+
+    assert.equal((await simulate('other')).status, 400);
+
+    // With the model unreachable there must be an error, never an invented result.
+    await new Promise((resolve) => { ml.close(resolve); ml.closeAllConnections(); });
+    const before = await Analysis.countDocuments();
+    assert.equal((await simulate('seizure')).status, 503);
+    assert.equal(await Analysis.countDocuments(), before);
+  } finally {
+    if (previousUrl === undefined) delete process.env.ML_SERVICE_URL;
+    else process.env.ML_SERVICE_URL = previousUrl;
+    ml.close();
+  }
 });

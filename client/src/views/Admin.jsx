@@ -7,7 +7,14 @@ import {
 } from '../components/ui.jsx';
 import { dateLabel, initials } from '../lib/api.js';
 
-const ROLES = ['doctor', 'patient', 'caregiver', 'admin'];
+const ROLES = ['doctor', 'patient', 'caregiver', 'admin', 'receptionist', 'nurse', 'lab_technician', 'pharmacist', 'billing'];
+const roleLabel = (role) => String(role || '—').replace(/_/g, ' ');
+// 'hms.lab.ordered' -> 'lab', 'patient.viewed' -> 'patient', plus the end of the record id.
+const targetLabel = (ev) => {
+  const parts = String(ev.action || '').split('.');
+  const kind = (parts.length > 2 ? parts[1] : parts[0]).replace(/_/g, ' ') || 'record';
+  return ev.target ? `${kind} (${String(ev.target).slice(-6)})` : kind;
+};
 
 export function Admin({
   users = [],
@@ -23,7 +30,7 @@ export function Admin({
     const q = auditQuery.trim().toLowerCase();
     if (!q) return audit;
     return audit.filter((ev) =>
-      `${ev.action || ''} ${ev.targetType || ''} ${ev.actor?.email || ''} ${ev.actor?.role || ''}`
+      `${ev.action || ''} ${targetLabel(ev)} ${ev.actor?.name || ''} ${roleLabel(ev.actor?.role)}`
         .toLowerCase()
         .includes(q),
     );
@@ -71,8 +78,8 @@ export function Admin({
         />
       </div>
 
-      <div className="grid grid-12">
-        <div className="col-7">
+      <div className="grid">
+        <div style={{ minWidth: 0 }}>
           <Card>
             <CardHead
               title="User Directory & Role Assignment"
@@ -112,7 +119,7 @@ export function Admin({
                             aria-label={`Role for ${u.name}`}
                           >
                             {ROLES.map((r) => (
-                              <option key={r} value={r}>{r}</option>
+                              <option key={r} value={r}>{roleLabel(r)}</option>
                             ))}
                           </select>
                         </td>
@@ -141,7 +148,7 @@ export function Admin({
           </Card>
         </div>
 
-        <div className="col-5">
+        <div style={{ minWidth: 0 }}>
           <Card>
             <CardHead
               title="Subject Research Consent Ledger"
@@ -216,12 +223,12 @@ export function Admin({
                     <td data-label="Action">
                       <Badge tone="info">{ev.action}</Badge>
                     </td>
-                    <td data-label="Actor">{ev.actor?.email || 'system'}</td>
+                    <td data-label="Actor">{ev.actor?.name || 'system'}</td>
                     <td data-label="Role" style={{ textTransform: 'capitalize' }}>
-                      {ev.actor?.role || '—'}
+                      {roleLabel(ev.actor?.role)}
                     </td>
                     <td data-label="Target" className="mono muted">
-                      {ev.targetType || 'workspace'} {ev.targetId ? `(${String(ev.targetId).slice(-6)})` : ''}
+                      {targetLabel(ev)}
                     </td>
                   </tr>
                 ))}

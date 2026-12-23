@@ -6,7 +6,7 @@ NeuroTwin is a full-stack academic research prototype combining scalp EEG prepro
 
 ## Core capabilities
 
-- Role-based access for administrator, doctor, patient and caregiver accounts
+- Role-based access for administrator, doctor, patient, caregiver and hospital staff accounts
 - Patient assignment and record isolation
 - EDF upload, validation and MNE-based EEG preprocessing
 - Multi-Scale Dilated Temporal CNN inference when valid model artifacts are installed
@@ -17,7 +17,7 @@ NeuroTwin is a full-stack academic research prototype combining scalp EEG prepro
 
 ## Architecture
 
-\`\`\`mermaid
+```mermaid
 flowchart LR
   A[React + Vite] -->|JWT / REST| B[Express API]
   B --> C[(MongoDB)]
@@ -28,7 +28,7 @@ flowchart LR
   G --> D
   D -->|Scores and waveform| B
   B --> H[PDF research report]
-\`\`\`
+```
 
 ## Prerequisites
 
@@ -39,7 +39,7 @@ flowchart LR
 
 ## Local setup
 
-\`\`\`bash
+```bash
 # Install JavaScript dependencies
 npm run install:all
 
@@ -49,38 +49,38 @@ cp server/.env.example server/.env
 
 # Start MongoDB separately, then run frontend + Express
 npm run dev
-\`\`\`
+```
 
-Frontend: \`http://localhost:5173\`  
-Express API: \`http://localhost:5000\`
+Frontend: `http://localhost:5173`  
+Express API: `http://localhost:5000`
 
 In another terminal, install and launch the Python ML service:
 
-\`\`\`bash
+```bash
 cd services/ml
 python -m venv .venv
 # Windows PowerShell: .venv\\Scripts\\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
 uvicorn api:app --host 127.0.0.1 --port 8001
-\`\`\`
+```
 
-The ML API reports \`model_state: not_ready\` if its artifact directory does not contain a compatible \`model.keras\` and \`metadata.json\`. This is intentional; the API does not fabricate predictions.
+The ML API reports `model_state: not_ready` if its artifact directory does not contain a compatible `model.keras` and `metadata.json`. This is intentional; the API does not fabricate predictions.
 
 ## Demo accounts
 
-Seeded local demo password: \`DemoPass123!\` (development only; change or remove demo credentials before any deployment).
+Seeded local demo password: `DemoPass123!` (development only; change or remove demo credentials before any deployment).
 
 | Role | Username | Email |
 |---|---|---|
-| Admin | \`admin\` | admin@neurotwin.demo |
-| Doctor | \`doctor\` | doctor@neurotwin.demo |
-| Patient | \`patient\` | patient@neurotwin.demo |
-| Caregiver | \`caregiver\` | caregiver@neurotwin.demo |
+| Admin | `admin` | admin@neurotwin.demo |
+| Doctor | `doctor` | doctor@neurotwin.demo |
+| Patient | `patient` | patient@neurotwin.demo |
+| Caregiver | `caregiver` | caregiver@neurotwin.demo |
 
 ## Tests and build
 
-\`\`\`bash
+```bash
 # Backend tests
 npm test --prefix server
 
@@ -91,15 +91,15 @@ npm run build --prefix client
 python -m compileall -q services/ml
 cd services/ml
 python -m unittest discover -s tests -v
-\`\`\`
+```
 
-The GitHub Actions workflow \`.github/workflows/ci.yml\` runs the frontend build, backend tests and ML checks on pushes and pull requests.
+The GitHub Actions workflow `.github/workflows/ci.yml` runs the frontend build, backend tests and ML checks on pushes and pull requests.
 
 ## CHB-MIT preparation and training
 
 Download CHB-MIT under its official terms. The data is not included in this repository.
 
-\`\`\`bash
+```bash
 cd services/ml
 python download_chbmit.py --help
 python prepare_chbmit.py --data-dir data/chbmit --output-dir data/processed
@@ -110,9 +110,9 @@ python train.py \\
   --architecture multiscale_cnn \\
   --hard-negative-mining \\
   --output-dir artifacts
-\`\`\`
+```
 
-The training script supports subject-disjoint partitions, validation-only threshold selection, held-out testing and memory-mapped feature batches. Review its saved \`metadata.json\` and \`evaluation.json\` before using any reported number. A manual GitHub Actions training workflow is available under Actions → Train CHB-MIT research model.
+The training script supports subject-disjoint partitions, validation-only threshold selection, held-out testing and memory-mapped feature batches. Review its saved `metadata.json` and `evaluation.json` before using any reported number. A manual GitHub Actions training workflow is available under Actions → Train CHB-MIT research model.
 
 ## Research metrics
 
@@ -131,11 +131,6 @@ A previous repository experiment reported precision 55.84%, recall 76.79%, F1 64
 ## Limitations
 
 The prototype has not been clinically validated, certified or prospectively evaluated. Dataset shift, montage variation, artifacts, class imbalance, false positives and false negatives remain important. Secure deployment also requires privacy, consent, retention, access-control, secret-management and operational review.
-
-## Frontend UI and motion components
-
-The frontend uses selected official free React Bits source components (Aurora and SpotlightCard) copied into `client/src/components/reactbits/` and customized through the local NeuroTwin theme. The component source is included in the repository; no paid React Bits Pro blocks or license-gated assets are used. React Bits: https://reactbits.dev/ (MIT + Commons Clause; see upstream repository license for the applicable terms).
-
 
 ## One-command local startup (recommended)
 

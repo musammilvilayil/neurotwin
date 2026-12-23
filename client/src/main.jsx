@@ -65,10 +65,10 @@ function NeuroTwinApp() {
     try {
       const [h, m] = await Promise.all([
         api('/api/health').catch(() => null),
-        api('/api/model/state').catch(() => null),
+        api('/api/model/state').catch(() => ({ model_state: 'not_ready' })),
       ]);
       if (h) setHealth(h);
-      if (m) setModelStatus(m);
+      setModelStatus(m);
     } catch {
       // ignore background telemetry errors
     }
@@ -227,9 +227,7 @@ function NeuroTwinApp() {
         ? { ...created.analysis, session: created.session || created.analysis.session }
         : created;
       toast.success(
-        mode === 'seizure'
-          ? 'Simulated 18-lead seizure-pattern EEG and completed model inference.'
-          : 'Simulated 18-lead normal baseline EEG and completed model inference.',
+        `Synthetic ${mode === 'seizure' ? 'seizure-pattern' : 'normal'} EEG scored by the model.`,
       );
       await loadWorkspace(selectedPatientId);
       setActiveAnalysis(doc);

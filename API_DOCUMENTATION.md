@@ -31,6 +31,7 @@ Authorization: Bearer <jwt_token>
 | `GET /api/patients/:id/overview` | Patient longitudinal twin view | ✔ | ✔ (Assigned) | ✔ (Self) | ✔ (Linked) |
 | `POST /api/patients/:id/notes` | Add clinical context note | ✔ | ✔ | ✖ | ✖ |
 | `POST /api/eeg/upload` | Upload EDF recording for inference | ✔ | ✔ (Assigned) | ✖ | ✖ |
+| `POST /api/eeg/simulate` | Score a synthetic EEG signal with the real model (`mode`: `normal` or `seizure`) | ✔ | ✔ (Assigned) | ✖ | ✖ |
 | `GET /api/analyses` | Query EEG analyses archive | ✔ | ✔ (Assigned) | ✔ (Self) | ✔ (Linked) |
 | `GET /api/analyses/:id` | Full analysis details & waveforms | ✔ | ✔ (Assigned) | ✔ (Self) | ✔ (Linked) |
 | `PATCH /api/analyses/:id/review` | Toggle review status (`pending`/`reviewed`) | ✔ | ✔ (Assigned) | ✖ | ✖ |
@@ -153,7 +154,7 @@ Searches and lists EEG analysis records with pagination and patient filtering.
         "confidence": 0.99906,
         "modelState": "trained_research_model",
         "clinicianReview": "pending",
-        "probabilities": { "threshold": 0.65, "maxSeizureScore": 0.99906 },
+        "probabilities": { "threshold": 0.6, "maxSeizureScore": 0.99906 },
         "createdAt": "2026-11-03T13:30:00.000Z"
       }
     ],
@@ -200,7 +201,7 @@ Returns the operational readiness and installed artifact metadata.
       "architecture": "Multi-Scale Dilated Temporal CNN + Hard Negative Mining + Consecutive Temporal Confirmation",
       "sampling_rate": 128,
       "channels": ["FP1-F7", "F7-T7", "T7-P7", "P7-O1", "FP2-F8", ...],
-      "threshold": 0.65,
+      "threshold": 0.6,
       "min_consecutive_windows": 2
     },
     "clinical_boundary": "Research only. Not for diagnosis, treatment, or ruling out seizures."
@@ -242,7 +243,7 @@ Runs end-to-end preprocessing, windowing, deep learning prediction, and temporal
         "min_consecutive_windows": 2,
         "window_duration_seconds": 10.0
       },
-      "threshold": 0.65,
+      "threshold": 0.6,
       "window_count": 95
     }
     ```

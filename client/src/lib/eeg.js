@@ -6,9 +6,9 @@ export const DEFAULT_THRESHOLD = 0.6; // fallback only; every stored analysis ca
 export const scoreOf = (a) => Number(a?.confidence ?? a?.probabilities?.maxSeizureScore ?? 0);
 export const thresholdOf = (a) => Number(a?.probabilities?.threshold ?? DEFAULT_THRESHOLD);
 
-/** Classify one prediction window. `confirmed` comes from the server's consecutive-window confirmation. */
-export const classifyWindow = (w, threshold) => {
-  if (w.confirmed_seizure) return 'confirmed';
+/** Classify one prediction window against the intervals found at the same threshold (see eventsAt). */
+export const classifyWindow = (w, threshold, events) => {
+  if (events.some((e) => w.start_seconds >= e.start && w.start_seconds < e.end)) return 'confirmed';
   return w.score >= threshold ? 'high' : 'normal';
 };
 

@@ -142,7 +142,7 @@ export function Topbar({
   const searchRef = useDismiss(searchOpen, () => setSearchOpen(false));
 
   const currentItem = item || NAV.find((n) => n.id === tab) || NAV[0];
-  const stateStr = modelState || modelStatus?.model_state || 'ready';
+  const stateStr = modelState || modelStatus?.model_state || 'checking';
   const ready = stateStr === 'ready';
   const checking = stateStr === 'checking';
   const statusText = ready ? 'Model ready' : checking ? 'Checking model' : 'Model offline';

@@ -46,6 +46,7 @@ Download the workflow artifact, extract it locally, and copy its contents into `
 
 - `GET /health`: whether a compatible model artifact is installed.
 - `POST /inspect-eeg`: preprocessing metadata only; no prediction.
+- `POST /simulate`: generates a synthetic EEG signal (`{"mode": "normal"}` or `"seizure"`) and scores it with the installed model through the same steps as `/infer`. Demo only; the model does not flag every synthetic seizure.
 - `POST /infer`: per-window experimental scores, only when trained artifacts exist. Input EDF must contain the expected channel montage. Other montages are rejected instead of silently feeding misaligned channels.
 
 ## Limits and safety

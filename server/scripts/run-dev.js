@@ -42,7 +42,7 @@ async function ensureMongoUri() {
 const main = async () => {
   const mongo = await ensureMongoUri();
 
-  const child = spawn(process.execPath, ['--watch', 'src/index.js'], {
+  const child = spawn(process.execPath, ['--watch-path=src', 'src/index.js'], {
     cwd: rootDir,
     env: process.env,
     stdio: 'inherit',

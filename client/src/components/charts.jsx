@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clock, WINDOW_SECONDS } from '../lib/api.js';
-import { classifyWindow, confirmedEvents } from '../lib/eeg.js';
+import { classifyWindow, eventsAt } from '../lib/eeg.js';
 import { Tabs } from './ui.jsx';
 
 /** Tracks an element's rendered width so SVG charts redraw crisply at any size. */
@@ -174,7 +174,7 @@ export function ScoreTimeline({ timeline = [], threshold, height = 230 }) {
   const total = n * WINDOW_SECONDS;
   const y = (score) => padT + (1 - Math.max(0, Math.min(1, score))) * plotH;
   const barW = n ? plotW / n : 0;
-  const events = useMemo(() => confirmedEvents(timeline), [timeline]);
+  const events = useMemo(() => eventsAt(timeline, threshold), [timeline, threshold]);
 
   const ticks = useMemo(() => {
     const steps = [30, 60, 120, 300, 600, 900, 1800, 3600];
@@ -195,7 +195,7 @@ export function ScoreTimeline({ timeline = [], threshold, height = 230 }) {
 
   if (!n) return <div className="empty"><p>No prediction windows were stored for this recording.</p></div>;
   const hw = hover ? timeline[hover.index] : null;
-  const hCls = hw ? classifyWindow(hw, threshold) : null;
+  const hCls = hw ? classifyWindow(hw, threshold, events) : null;
 
   return (
     <div className="chart" ref={ref}>
@@ -211,7 +211,7 @@ export function ScoreTimeline({ timeline = [], threshold, height = 230 }) {
             <rect key={i} x={padL + (e.start / total) * plotW} width={Math.max(2, ((e.end - e.start) / total) * plotW)} y={padT} height={plotH} fill="rgba(220,83,91,0.09)" />
           ))}
           {timeline.map((w, i) => (
-            <rect key={i} x={padL + i * barW} width={Math.max(1, barW - (barW > 4 ? 1 : 0.2))} y={y(w.score)} height={Math.max(0.5, padT + plotH - y(w.score))} fill={COLORS[classifyWindow(w, threshold)]} opacity={hover && hover.index !== i ? 0.55 : 1} rx={barW > 4 ? 1 : 0} />
+            <rect key={i} x={padL + i * barW} width={Math.max(1, barW - (barW > 4 ? 1 : 0.2))} y={y(w.score)} height={Math.max(0.5, padT + plotH - y(w.score))} fill={COLORS[classifyWindow(w, threshold, events)]} opacity={hover && hover.index !== i ? 0.55 : 1} rx={barW > 4 ? 1 : 0} />
           ))}
           <line x1={padL} x2={padL + plotW} y1={y(threshold)} y2={y(threshold)} stroke="#172033" strokeWidth="1.2" strokeDasharray="5 4" />
           <text x={padL + plotW} y={y(threshold) - 5} textAnchor="end" fontSize="10.5" fontWeight="600" fill="#172033">Threshold {Math.round(threshold * 100)}%</text>

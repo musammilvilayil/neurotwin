@@ -599,7 +599,7 @@ export function CarePlan({
                           </Badge>
                         </div>
                         <span className="muted mono" style={{ fontSize: 12.5 }}>
-                          {dateLabel(app.scheduledAt)} · Dr. {app.doctorName || 'Attending'}
+                          {dateLabel(app.scheduledAt)} · {app.doctorName || 'Attending clinician'}
                         </span>
                       </div>
                       {isClinician && onUpdateApptStatus && app.status === 'Scheduled' && (

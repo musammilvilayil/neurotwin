@@ -3,12 +3,15 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from pydantic import BaseModel
 from tensorflow import keras
 
 from preprocessing import load_edf, preprocess, windows
+from simulate import synthetic_raw
 
 app = FastAPI(title="NeuroTwin ML Service", version="1.2.1")
 ARTIFACT_DIR = Path(os.getenv("MODEL_ARTIFACT_DIR", "artifacts"))
@@ -157,10 +160,7 @@ async def inspect_eeg(file: UploadFile = File(...)):
     }
 
 
-@app.post("/infer")
-async def infer(file: UploadFile = File(...)):
-    """Return per-window experimental scores only when trained artifacts exist."""
-    validate_edf_name(file)
+def require_model():
     model_path, metadata = artifacts()
     if not model_path:
         raise HTTPException(
@@ -170,7 +170,15 @@ async def infer(file: UploadFile = File(...)):
                 "message": "No trained research artifact is installed. Prepare data, train, and evaluate the model first.",
             },
         )
+    return model_path, metadata
 
+
+def run_inference(raw_source, model_path: Path, metadata: dict):
+    """Preprocess a recording and score it with the installed model.
+
+    raw_source takes the model's channel names and returns an MNE Raw. Uploads and
+    synthetic recordings both come through here, so they are scored identically.
+    """
     required_channels = metadata.get("channels")
     if (
         not isinstance(required_channels, list)
@@ -199,19 +207,16 @@ async def infer(file: UploadFile = File(...)):
     except (TypeError, ValueError, ZeroDivisionError) as exc:
         raise HTTPException(503, f"Invalid model metadata: {exc}") from exc
 
-    with TemporaryDirectory(prefix="neurotwin-edf-") as directory:
-        temp_path = Path(directory) / "upload.edf"
-        await save_upload(file, temp_path)
-        try:
-            raw = load_edf(temp_path)
-            selected = select_model_channels(raw, required_channels)
-            cleaned, data = preprocess(selected, resample_hz=sample_rate)
-            actual_sample_rate = float(cleaned.info["sfreq"])
-            X, _, starts = windows(data, actual_sample_rate, [], window_seconds, window_seconds)
-        except HTTPException:
-            raise
-        except (ValueError, RuntimeError, OSError, KeyError) as exc:
-            raise HTTPException(422, f"Unable to prepare EDF for model input: {exc}") from exc
+    try:
+        raw = raw_source(required_channels)
+        selected = select_model_channels(raw, required_channels)
+        cleaned, data = preprocess(selected, resample_hz=sample_rate)
+        actual_sample_rate = float(cleaned.info["sfreq"])
+        X, _, starts = windows(data, actual_sample_rate, [], window_seconds, window_seconds)
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError, OSError, KeyError) as exc:
+        raise HTTPException(422, f"Unable to prepare EDF for model input: {exc}") from exc
 
     if not len(X):
         raise HTTPException(422, "Recording is shorter than one model window.")
@@ -277,4 +282,31 @@ async def infer(file: UploadFile = File(...)):
         },
         "research_only": True,
         "notice": "Experimental EEG window scores are not diagnoses. Do not use them for treatment or emergency decisions.",
+    }
+
+
+@app.post("/infer")
+async def infer(file: UploadFile = File(...)):
+    """Return per-window experimental scores only when trained artifacts exist."""
+    validate_edf_name(file)
+    model_path, metadata = require_model()
+    with TemporaryDirectory(prefix="neurotwin-edf-") as directory:
+        temp_path = Path(directory) / "upload.edf"
+        await save_upload(file, temp_path)
+        return run_inference(lambda _: load_edf(temp_path), model_path, metadata)
+
+
+class SimulationRequest(BaseModel):
+    mode: Literal["normal", "seizure"]
+
+
+@app.post("/simulate")
+def simulate(request: SimulationRequest):
+    """Score a synthetic recording with the installed model. The signal is synthetic; the scores are not."""
+    model_path, metadata = require_model()
+    result = run_inference(lambda channels: synthetic_raw(channels, request.mode), model_path, metadata)
+    return {
+        **result,
+        "synthetic": True,
+        "notice": "Synthetic EEG signal scored by the installed research model. Not patient data and not evidence of model accuracy.",
     }

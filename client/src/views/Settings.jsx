@@ -53,7 +53,7 @@ export function SettingsView({
       <PageHeader
         eyebrow="Workspace & Environment Configuration"
         title="Settings & Service Diagnostics"
-        subtitle="Inspect current session identity, role-scoped permissions, backend API health, and FastAPI PyTorch inference status."
+        subtitle="Inspect current session identity, role-scoped permissions, backend API health, and FastAPI TensorFlow inference status."
         actions={
           <>
             <button type="button" className="btn btn-secondary" onClick={onRefresh}>
@@ -143,7 +143,7 @@ export function SettingsView({
       <Card>
         <CardHead
           title="Platform Service & ML Engine Diagnostics"
-          subtitle="Live connectivity across Express REST API, MongoDB persistence, and FastAPI PyTorch inference service"
+          subtitle="Live connectivity across Express REST API, MongoDB persistence, and FastAPI TensorFlow inference service"
         />
         <div className="grid grid-3">
           <div className="card card-sm card-subtle">

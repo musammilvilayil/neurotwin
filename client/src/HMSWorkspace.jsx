@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 const sections = [
   ['summary','Overview'],['appointments','Appointments'],['encounters','OPD'],
@@ -21,10 +21,20 @@ const allowed = {
   departments:['admin','doctor','receptionist','nurse'],doctors:['admin','doctor','receptionist'],staff:['admin']
 };
 
+// Outside the page component, so typing does not rebuild the inputs and drop the cursor.
+const FormContext=createContext(null);
+const Field=({name,label,type='text',required=false,options=[],forceSelect=false})=>{
+  const {form,field}=useContext(FormContext);
+  return <label className="hms-field">{label}{options.length||forceSelect?<select required={required} value={form[name]||''} onChange={e=>field(name,e.target.value)}><option value="">Select {label}</option>{options.map(o=><option key={o.value||o} value={o.value||o}>{o.label||o}</option>)}</select>:<input required={required} type={type} value={form[name]||''} onChange={e=>field(name,e.target.value)}/>}</label>;
+};
+
 export default function HMSWorkspace({token,user}) {
-  const [section,setSection]=useState('summary'),[data,setData]=useState([]),[summary,setSummary]=useState(null);
+  const [section,setSection]=useState('summary'),[records,setRecords]=useState({key:'',rows:[]}),[summary,setSummary]=useState(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [form,setForm]=useState({}),[showForm,setShowForm]=useState(false),[patientChoices,setPatientChoices]=useState([]),[doctorChoices,setDoctorChoices]=useState([]),[medicineChoices,setMedicineChoices]=useState([]),[bedChoices,setBedChoices]=useState([]),[departmentChoices,setDepartmentChoices]=useState([]);
+  // Records belong to one tab: never show them, or accept a late response, under another tab.
+  const current=useRef(section);current.current=section;
+  const ready=records.key===section,data=ready?records.rows:[];
   const role=user?.role,canAdmin=role==='admin',canDoctor=['admin','doctor'].includes(role);
   const canLab=['admin','lab_technician'].includes(role),canPharmacy=['admin','pharmacist'].includes(role),canBilling=['admin','billing'].includes(role);
   const canCreate={appointments:['admin','doctor','receptionist'].includes(role),encounters:canDoctor,admissions:canDoctor,lab:canDoctor,pharmacy:canPharmacy,prescriptions:canDoctor,billing:canBilling,departments:canAdmin,doctors:canAdmin,staff:canAdmin,beds:canAdmin};
@@ -37,18 +47,18 @@ export default function HMSWorkspace({token,user}) {
   const load=async(key=section)=>{
     setBusy(true);setError('');
     try{
-      if(key==='summary'){setSummary(await api(urls.summary));setData([]);}
-      else {const result=await api(urls[key]);setData(result);if(key==='doctors')setDoctorChoices(result.map(x=>({value:x.user._id,label:x.user.name+' · '+x.user.email})));}
+      if(key==='summary')setSummary(await api(urls.summary));
+      else {const result=await api(urls[key]);if(current.current===key)setRecords({key,rows:result});if(key==='doctors')setDoctorChoices(result.map(x=>({value:x.user._id,label:x.user.name+' · '+x.user.email})));}
       if(['appointments','encounters','admissions','lab','billing','prescriptions','doctors'].includes(key)){
         const p=await api('/api/hms/patients');
         setPatientChoices(p.map(x=>({value:x._id,label:x.fullName+' · '+(x.mrn||'No MRN')})));
-        if(key==='appointments'){const d=await api('/api/hms/doctors');setDoctorChoices(d.filter(x=>role!=='doctor'||x.user._id===user.id).map(x=>({value:x.user._id,label:x.user.name})));}
+        if(key==='appointments'||(canAdmin&&['encounters','admissions'].includes(key))){const d=await api('/api/hms/doctors');setDoctorChoices(d.filter(x=>role!=='doctor'||x.user._id===user.id).map(x=>({value:x.user._id,label:x.user.name})));}
         if(key==='prescriptions'){const m=await api('/api/hms/pharmacy/medicines');setMedicineChoices(m.map(x=>({value:x._id,label:x.name+' · '+x.sku})));}
         if(key==='admissions'){const beds=await api('/api/hms/beds');setBedChoices(beds.filter(x=>x.status==='available').map(x=>({value:x._id,label:x.ward+' · '+x.bedNumber+' · '+x.category})));}
         if(key==='doctors'){const d=await api('/api/hms/departments');setDepartmentChoices(d.map(x=>({value:x._id,label:x.name+' · '+x.code})));}
       }
-    }catch(e){setError(e.message);setData([]);}
-    finally{setBusy(false);}
+    }catch(e){if(current.current===key){setError(e.message);setRecords({key,rows:[]});}}
+    finally{if(current.current===key)setBusy(false);}
   };
   useEffect(()=>{if((allowed[section]||[]).includes(role))load(section);},[section,token,role]);
   const field=(name,value)=>setForm(old=>({...old,[name]:value}));
@@ -69,11 +79,10 @@ export default function HMSWorkspace({token,user}) {
     try{await api(path,{method:'PATCH',body:JSON.stringify(body)});setNotice(message);await load(section);}
     catch(err){setError(err.message);}finally{setBusy(false);}
   };
-  const Field=({name,label,type='text',required=false,options=[],forceSelect=false})=><label className="hms-field">{label}{options.length||forceSelect?<select required={required} value={form[name]||''} onChange={e=>field(name,e.target.value)}><option value="">Select {label}</option>{options.map(o=><option key={o.value||o} value={o.value||o}>{o.label||o}</option>)}</select>:<input required={required} type={type} value={form[name]||''} onChange={e=>field(name,e.target.value)}/>}</label>;
   const renderForm=()=>{
     if(section==='appointments')return <><Field name="patient" label="Patient" required options={patientChoices} forceSelect/><Field name="doctor" label="Doctor" required options={doctorChoices} forceSelect/><Field name="scheduledAt" label="Date & time" type="datetime-local" required/><Field name="reason" label="Reason"/></>;
-    if(section==='encounters')return <><Field name="patient" label="Patient" required options={patientChoices} forceSelect/><Field name="type" label="Type" options={['OPD','emergency','follow_up']}/><Field name="chiefComplaint" label="Chief complaint" required/><Field name="diagnosis" label="Diagnosis"/><Field name="examination" label="Examination"/><Field name="plan" label="Plan"/></>;
-    if(section==='admissions')return <><Field name="patient" label="Patient" required options={patientChoices} forceSelect/><Field name="bed" label="Available bed" required options={bedChoices} forceSelect/><Field name="admissionReason" label="Admission reason"/></>;
+    if(section==='encounters')return <><Field name="patient" label="Patient" required options={patientChoices} forceSelect/>{canAdmin&&<Field name="doctor" label="Doctor" required options={doctorChoices} forceSelect/>}<Field name="type" label="Type" options={['OPD','emergency','follow_up']}/><Field name="chiefComplaint" label="Chief complaint" required/><Field name="diagnosis" label="Diagnosis"/><Field name="examination" label="Examination"/><Field name="plan" label="Plan"/></>;
+    if(section==='admissions')return <><Field name="patient" label="Patient" required options={patientChoices} forceSelect/>{canAdmin&&<Field name="attendingDoctor" label="Attending doctor" required options={doctorChoices} forceSelect/>}<Field name="bed" label="Available bed" required options={bedChoices} forceSelect/><Field name="admissionReason" label="Admission reason"/></>;
     if(section==='beds')return <><Field name="ward" label="Ward" required/><Field name="bedNumber" label="Bed number" required/><Field name="room" label="Room"/><Field name="category" label="Category" options={['general','semi_private','private','icu','emergency']}/><Field name="dailyRate" label="Daily rate" type="number"/></>;
     if(section==='lab')return <><Field name="patient" label="Patient" required options={patientChoices} forceSelect/><Field name="testName" label="Test name" required/><Field name="priority" label="Priority" options={['routine','urgent']}/></>;
     if(section==='pharmacy')return <><Field name="name" label="Medicine name" required/><Field name="sku" label="SKU" required/><Field name="genericName" label="Generic name"/><Field name="batchNumber" label="Batch number"/><Field name="quantity" label="Opening stock" type="number"/><Field name="reorderLevel" label="Reorder level" type="number"/><Field name="unitPrice" label="Unit price" type="number"/><Field name="expiryDate" label="Expiry date" type="date"/></>;
@@ -91,9 +100,9 @@ export default function HMSWorkspace({token,user}) {
     {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
     {section==='summary'&&summary&&<div className="hms-stats">{[['Patients',summary.patients],['Appointments today',summary.appointmentsToday],['Active admissions',summary.activeAdmissions],['Pending lab orders',summary.pendingLabOrders],['Low-stock medicines',summary.lowStockItems],['Unsettled invoices',summary.unsettledInvoices]].map(([label,value])=><article className="stat-card" key={label}><small>{label}</small><strong>{value??0}</strong></article>)}</div>}
     {canCreate[section]&&<div className="hms-actions"><button className="primary-button" onClick={()=>setShowForm(v=>!v)}>{showForm?'Close':'Add new record'}</button></div>}
-    {showForm&&<form className="new-patient-panel hms-form" onSubmit={submit}><div className="new-patient-grid">{renderForm()}</div><button className="primary-button" disabled={busy}>{busy?'Saving…':'Save record'}</button></form>}
+    {showForm&&<form className="new-patient-panel hms-form" onSubmit={submit}><div className="new-patient-grid"><FormContext.Provider value={{form,field}}>{renderForm()}</FormContext.Provider></div><button className="primary-button" disabled={busy}>{busy?'Saving…':'Save record'}</button></form>}
     {busy&&<p className="muted">Loading…</p>}
-    {section!=='summary'&&!busy&&<div className="hms-records">
+    {section!=='summary'&&ready&&!busy&&<div className="hms-records">
       {section==='appointments'&&data.map(x=><article className="record-row" key={x._id}><div className="record-copy"><b>{(x.patient?.fullName||'Patient')+' · '+(x.doctor?.name||'Doctor')}</b><span>{stamp(x.scheduledAt)+' · '+(x.reason||'Consultation')+' · '+x.status}</span></div>{['admin','doctor','receptionist'].includes(role)?<select value={x.status} onChange={e=>patch('/api/hms/appointments/'+x._id+'/status',{status:e.target.value},'Appointment updated')}><option value="booked">Booked</option><option value="checked_in">Checked in</option><option value="in_consultation">In consultation</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="no_show">No show</option></select>:<span className="badge">{x.status}</span>}</article>)}
       {section==='encounters'&&data.map(x=><article className="record-row" key={x._id}><div className="record-copy"><b>{(x.patient?.fullName||'Patient')+' · '+x.type}</b><span>{stamp(x.createdAt)+' · '+(x.chiefComplaint||'No complaint')+' · '+(x.diagnosis||'Diagnosis pending')}</span></div>{x.status==='open'&&canDoctor&&<button className="secondary-btn" onClick={()=>patch('/api/hms/encounters/'+x._id+'/complete',{},'OPD encounter completed')}>Complete</button>}</article>)}
       {section==='admissions'&&data.map(x=><article className="record-row" key={x._id}><div className="record-copy"><b>{(x.patient?.fullName||'Patient')+' · '+(x.bed?.ward||'Ward')+' / '+(x.bed?.bedNumber||'')}</b><span>{stamp(x.admittedAt)+' · '+x.status}</span></div>{x.status==='admitted'&&canDoctor&&<button className="secondary-btn" onClick={()=>{const dischargeSummary=window.prompt('Enter the discharge summary');if(dischargeSummary?.trim())patch('/api/hms/admissions/'+x._id+'/discharge',{dischargeSummary},'Patient discharged and bed released');}}>Discharge</button>}</article>)}
