@@ -64,6 +64,7 @@ export function LiveMonitor({ user, token, patients = [], selectedPatientId, onS
   const [timeline, setTimeline] = useState([]);
   const [seconds, setSeconds] = useState(0);
   const [saved, setSaved] = useState(null);
+  const [seenUntil, setSeenUntil] = useState(-1); // start of the newest event this person has confirmed as seen
   const [error, setError] = useState('');
   const [file, setFile] = useState(null);
   const [speed, setSpeed] = useState(5);
@@ -75,7 +76,7 @@ export function LiveMonitor({ user, token, patients = [], selectedPatientId, onS
 
   useEffect(() => {
     if (!selectedPatientId) return undefined;
-    setLine('connecting'); setRun(null); setTimeline([]); setSeconds(0); setSaved(null); setError('');
+    setLine('connecting'); setRun(null); setTimeline([]); setSeconds(0); setSaved(null); setError(''); setSeenUntil(-1);
     waves.current = { samples: [], rate: 64, dirty: true };
     const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/live`);
     socket.current = ws;
@@ -86,7 +87,7 @@ export function LiveMonitor({ user, token, patients = [], selectedPatientId, onS
       const m = JSON.parse(data);
       if (m.type === 'joined') setLine('open');
       if (m.type === 'started') {
-        setRun(m); setTimeline(m.timeline); setSeconds(0); setSaved(null); setError('');
+        setRun(m); setTimeline(m.timeline); setSeconds(0); setSaved(null); setError(''); setSeenUntil(-1);
         waves.current = { samples: [], rate: 64, dirty: true };
       }
       if (m.type === 'wave') {
@@ -139,6 +140,7 @@ export function LiveMonitor({ user, token, patients = [], selectedPatientId, onS
   const events = confirmedEvents(timeline);
   const newest = timeline.at(-1);
   const inEvent = Boolean(run && newest?.confirmed_seizure);
+  const unseen = events.filter((e) => e.start > seenUntil);
 
   return (
     <div className="page">
@@ -155,7 +157,12 @@ export function LiveMonitor({ user, token, patients = [], selectedPatientId, onS
       <ResearchNotice />
       {error && <Alert tone="danger" title="Live monitoring stopped">{error}</Alert>}
       {line === 'closed' && <Alert tone="warning" title="Connection lost">Open this page again to reconnect. What was scored before is saved.</Alert>}
-      {inEvent && <Alert tone="danger" icon={AlertTriangle} title="Seizure-like pattern now">Two or more windows in a row are above the limit. Check the patient. This is not a diagnosis, and no message is sent to anybody.</Alert>}
+      {unseen.length > 0 && (
+        <Alert tone="danger" icon={AlertTriangle} title={inEvent ? 'Seizure-like pattern now' : 'Seizure-like pattern found'}>
+          Marked at {unseen.map((e) => `${clock(e.start)}–${clock(e.end)}`).join(', ')}. Check the patient. This is not a diagnosis, and no message is sent to anybody.{' '}
+          <button type="button" className="btn btn-xs btn-secondary" onClick={() => setSeenUntil(events.at(-1).start)}>Seen</button>
+        </Alert>
+      )}
 
       {clinician && (
         <Card>
