@@ -96,7 +96,7 @@ The bundled research model was trained on the CHB-MIT Scalp EEG dataset under a 
    This model is suitable solely for research prioritization and secondary review. It is not approved or intended for standalone clinical seizure detection or patient safety alarming.
 
 ### Subsequent Model Improvement (Multi-Scale Dilated CNN + Consecutive Confirmation):
-As detailed in [MODEL_IMPROVEMENT_REPORT.md](file:///c:/Users/vilay/OneDrive/Documents/GitHub/neurotwin/MODEL_IMPROVEMENT_REPORT.md), the precision issue was directly resolved in the subsequent model iteration:
+As detailed in [MODEL_IMPROVEMENT_REPORT.md](MODEL_IMPROVEMENT_REPORT.md), the precision issue was directly resolved in the subsequent model iteration:
 - **Architecture:** Multi-Scale Dilated Temporal CNN with Hard-Negative Mining (HNM) and 2-window consecutive confirmation.
 - **Precision:** Increased from **18.18% to 66.00%** (+47.82% absolute gain, 3.6x improvement).
 - **Recall:** Increased from **63.83% to 70.21%** (+6.38% absolute gain).

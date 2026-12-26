@@ -30,6 +30,15 @@ flowchart LR
   B --> H[PDF research report]
 ```
 
+## Setup on a new Windows laptop
+
+1. Right-click the ZIP, choose **Extract All**, and open the new folder.
+2. Double-click `setup.bat`. If a blue "Windows protected your PC" box opens, choose **More info**, then **Run anyway**.
+3. It installs Node.js, Python 3.11 and MongoDB for this project if needed, creates `server/.env` with a random secret, installs all packages and opens the project. It also installs the Microsoft Visual C++ runtime if that is missing. Windows then asks for permission once. The first time downloads about 1.5 GB and takes 15 to 60 minutes.
+4. Later, double-click `RUN-NEUROTWIN.bat`.
+
+Keep the project in a short folder path such as `C:\neurotwin`, because TensorFlow has very long file names. The sections below are for doing it by hand.
+
 ## Prerequisites
 
 - Node.js 20+
@@ -124,9 +133,9 @@ A previous repository experiment reported precision 55.84%, recall 76.79%, F1 64
 - [B.Tech viva preparation](docs/BTECH_VIVA.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Reproducibility](docs/REPRODUCIBILITY.md)
-- [API documentation](API_DOCUMENTATION.md)
-- [Model report](MODEL_REPORT.md)
-- [Training report](TRAINING_REPORT.md)
+- [API documentation](docs/API_DOCUMENTATION.md)
+- [Model report](docs/MODEL_REPORT.md)
+- [Training report](docs/TRAINING_REPORT.md)
 
 ## Limitations
 

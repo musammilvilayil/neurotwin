@@ -1,27 +1,11 @@
 @echo off
-setlocal
-title NeuroTwin One-Command Launcher
+rem Starts NeuroTwin. Run setup.bat once before this. setup.ps1 explains the steps.
+title NeuroTwin
 cd /d "%~dp0"
-
-where node >nul 2>nul
-if errorlevel 1 (
-  echo ERROR: Node.js 20 or newer is required.
-  echo Install Node.js 20+ and reopen this launcher.
-  pause
-  exit /b 1
-)
-
-for /f %%v in ('node -p "Number(process.versions.node.split('.')[0])"') do set NODE_MAJOR=%%v
-if %NODE_MAJOR% LSS 20 (
-  echo ERROR: Node.js 20 or newer is required. Current major: %NODE_MAJOR%
-  pause
-  exit /b 1
-)
-
-call npm run dev:all
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1" -Start
 if errorlevel 1 (
   echo.
-  echo NeuroTwin stopped because startup reported an error.
-  pause
+  echo NeuroTwin stopped. If there is an error above, run setup.bat again.
+  if not defined NO_PAUSE pause
+  exit /b 1
 )
-endlocal

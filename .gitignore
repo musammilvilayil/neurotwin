@@ -28,3 +28,6 @@ scratch/
 *.npy
 data/processed-full/
 services/ml/data/processed-full/
+
+# Private notes and guides: keep on this PC only
+docs/*.pdf

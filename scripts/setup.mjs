@@ -13,7 +13,8 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: root,
     stdio: 'inherit',
-    shell: isWin,
+    // Only npm.cmd needs a shell. Python runs without one, so folder names with spaces work.
+    shell: isWin && command.endsWith('.cmd'),
     ...options,
   });
   if (result.error) throw result.error;

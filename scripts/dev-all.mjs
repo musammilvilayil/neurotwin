@@ -39,7 +39,7 @@ function portReachable(host, port, timeout = 1200) {
 function start(label, command, args, cwd, env = process.env) {
   console.log('Starting ' + label + '...');
   const child = spawn(command, args, {
-    cwd, env, stdio: 'inherit', shell: isWin, windowsHide: false,
+    cwd, env, stdio: 'inherit', shell: isWin && command.endsWith('.cmd'), windowsHide: false,
   });
   children.push({ label, child });
   child.once('error', error => {
