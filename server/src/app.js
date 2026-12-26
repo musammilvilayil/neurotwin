@@ -5,7 +5,11 @@ import bcrypt from 'bcryptjs';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { authenticate, allow, sign } from './auth.js';
-import { User, Patient, EEGSession, Analysis, TwinSnapshot, ClinicalNote, AuditEvent } from './models.js';
+import { User, Patient, Analysis, TwinSnapshot, ClinicalNote, AuditEvent, DoseLog } from './models.js';
+import { audit, canAccess } from './access.js';
+import { compareWithBaseline } from './baseline.js';
+import { cleanTimes, defaultTimes, isDay, timesOf } from './medicines.js';
+import { ML_URL, storeResult } from './results.js';
 import { generateReportPdf } from './report.js';
 import hmsRouter from './hms.js';
 
@@ -23,26 +27,13 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false }));
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const audit = async (req, action, target, meta = {}) => AuditEvent.create({ actor: req.user?.id, action, target, meta });
-
-const canAccess = async (req, id) => {
-  const p = await Patient.findById(id);
-  if (!p) return false;
-  if (req.user.role === 'admin') return true;
-  if (req.user.role === 'doctor') return String(p.assignedDoctor) === String(req.user.id);
-  const u = await User.findById(req.user.id);
-  if (req.user.role === 'patient') return String(u?.linkedPatient) === String(p._id);
-  if (req.user.role === 'caregiver') return (p.caregiverUsers || []).some((x) => String(x) === String(req.user.id));
-  return false;
-};
-
 app.use('/api/hms', authenticate, hmsRouter);
 
 app.get('/api/health', (_, res) => res.json({ status: 'ok', clinicalBoundary: 'Decision support only; not a diagnostic device.' }));
 
 app.get('/api/model/state', async (_, res) => {
   try {
-    const response = await fetch(`${process.env.ML_SERVICE_URL || 'http://localhost:8001'}/health`, {
+    const response = await fetch(`${ML_URL()}/health`, {
       signal: AbortSignal.timeout(5000)
     });
     const state = await response.json();
@@ -114,40 +105,44 @@ app.post('/api/patients', authenticate, allow('admin', 'doctor'), ah(async (req,
   res.status(201).json(p);
 }));
 
+// Lists leave out the parts that only the open result needs.
+const LIST_FIELDS = '-window_explanation -second_opinion -frequency_bands.windows';
+const SESSION_FIELDS = 'sourceName samplingRate channels preprocessing synthetic live createdAt';
+
 // Patients and caregivers only ever see notes shared with them.
 const visibleNotes = (user) => (['patient', 'caregiver'].includes(user.role) ? { visibility: 'patient' } : {});
 
 app.get('/api/patients/:id/overview', authenticate, ah(async (req, res) => {
   if (!(await canAccess(req, req.params.id))) return res.status(403).json({ error: 'Not authorized for this patient' });
-  const [patient, analyses, twin, notes] = await Promise.all([
+  const [patient, analyses, twin, notes, history] = await Promise.all([
     Patient.findById(req.params.id).populate('assignedDoctor', 'name'),
-    Analysis.find({ patient: req.params.id }).populate('session', 'sourceName samplingRate createdAt').sort({ createdAt: -1 }).limit(12),
+    Analysis.find({ patient: req.params.id }).select(LIST_FIELDS).populate('session', SESSION_FIELDS).sort({ createdAt: -1 }).limit(12),
     TwinSnapshot.findOne({ patient: req.params.id }).sort({ date: -1 }),
-    ClinicalNote.find({ patient: req.params.id, ...visibleNotes(req.user) }).populate('author', 'name').sort({ createdAt: -1 })
+    ClinicalNote.find({ patient: req.params.id, ...visibleNotes(req.user) }).populate('author', 'name').sort({ createdAt: -1 }),
+    Analysis.find({ patient: req.params.id }).select('confidence timeline frequency_bands.background session createdAt').populate('session', SESSION_FIELDS).sort({ createdAt: -1 })
   ]);
   if (!patient) return res.status(404).json({ error: 'Patient not found' });
   await audit(req, 'patient.viewed', patient._id);
 
-  const maxScore = analyses[0]?.confidence ?? analyses[0]?.probabilities?.maxSeizureScore ?? 0;
-  const threshold = analyses[0]?.probabilities?.threshold ?? 0.6;
-  const isElevated = maxScore >= threshold;
-  const wellnessScore = Math.max(15, Math.min(99, Math.round((1 - Math.min(1, maxScore)) * 100)));
-  const plainSummary = isElevated
-    ? 'Recent EEG monitoring detected transient epileptiform burst patterns. Your clinical care team has been notified for review.'
-    : 'Recent EEG monitoring indicates a stable baseline rhythm with no high-confidence seizure discharges detected.';
+  // Every recent recording counts, so a normal one never hides an event in an earlier one.
+  const maxScore = Math.max(0, ...analyses.map((a) => a.confidence ?? a.probabilities?.maxSeizureScore ?? 0));
+  const flagged = analyses.filter((a) => (a.timeline || []).some((w) => w.confirmed_seizure));
+  const waiting = flagged.some((a) => a.clinicianReview !== 'reviewed');
   const wellness = !analyses.length ? {
     score: null,
     summary: 'No EEG recording has been analysed yet, so there is nothing to summarise.',
     status: 'No recordings yet',
     lastAssessment: null
   } : {
-    score: wellnessScore,
-    summary: plainSummary,
-    status: isElevated ? 'Review Recommended' : 'Optimal Brain Wave Stability',
+    score: Math.max(15, Math.min(99, Math.round((1 - Math.min(1, maxScore)) * 100))),
+    summary: flagged.length
+      ? `The model marked a seizure-like event in ${flagged.length} of the last ${analyses.length} recording(s). ${waiting ? 'A doctor still has to review this.' : 'A doctor has reviewed this.'} It is not a diagnosis.`
+      : `The model marked no seizure-like event in the last ${analyses.length} recording(s). It can miss events, so this is not a diagnosis.`,
+    status: !flagged.length ? 'No Events Marked' : waiting ? 'Review Recommended' : 'Event Reviewed',
     lastAssessment: analyses[0]?.createdAt || patient.updatedAt
   };
 
-  res.json({ patient, analyses, twin, notes, wellness });
+  res.json({ patient, analyses, twin, notes, wellness, baseline: compareWithBaseline(history) });
 }));
 
 app.post('/api/patients/:id/treatment', authenticate, allow('doctor', 'admin'), ah(async (req, res) => {
@@ -173,6 +168,7 @@ app.post('/api/patients/:id/treatment', authenticate, allow('doctor', 'admin'), 
           medicineName: String(rx.medicineName).trim(),
           dosage: String(rx.dosage || '').trim(),
           frequency: String(rx.frequency || '').trim(),
+          times: cleanTimes(rx.times) || defaultTimes(rx.frequency),
           prescribedBy: req.user.name || 'Treating Physician',
           instructions: String(rx.instructions || '').trim(),
           status: 'Active'
@@ -214,6 +210,52 @@ app.patch('/api/patients/:id/prescriptions/:rxId/status', authenticate, allow('d
   rx.status = req.body.status === 'Discontinued' ? 'Discontinued' : 'Active';
   await p.save();
   await audit(req, 'patient.prescription_status_changed', p._id, { rxId: rx._id, status: rx.status });
+  res.json(p);
+}));
+
+// The medicine log: which doses were taken. Days and times are the patient's local ones.
+app.get('/api/patients/:id/doses', authenticate, ah(async (req, res) => {
+  if (!(await canAccess(req, req.params.id))) return res.status(403).json({ error: 'Not authorized for this patient' });
+  const { from, to } = req.query;
+  if (!isDay(from) || !isDay(to) || from > to || Date.parse(to) - Date.parse(from) > 31 * 86400000) return res.status(400).json({ error: 'Choose a period of at most 31 days' });
+  const [p, logs] = await Promise.all([
+    Patient.findById(req.params.id),
+    DoseLog.find({ patient: req.params.id, day: { $gte: from, $lte: to } }).populate('by', 'name').sort({ day: 1, time: 1 })
+  ]);
+  const schedule = (p.prescriptions || []).filter((rx) => rx.status !== 'Discontinued').map((rx) => ({
+    prescriptionId: rx._id, medicineName: rx.medicineName, dosage: rx.dosage, times: timesOf(rx), since: rx._id.getTimestamp()
+  }));
+  res.json({ schedule, logs });
+}));
+
+app.post('/api/patients/:id/doses', authenticate, allow('patient', 'caregiver'), ah(async (req, res) => {
+  if (!(await canAccess(req, req.params.id))) return res.status(403).json({ error: 'Not authorized for this patient' });
+  const { prescriptionId, day, time, status } = req.body;
+  const p = await Patient.findById(req.params.id);
+  const rx = (p.prescriptions || []).id(prescriptionId);
+  if (!rx || rx.status === 'Discontinued') return res.status(404).json({ error: 'Active prescription not found' });
+  // One day of slack for time zones.
+  if (!isDay(day) || Date.parse(day) > Date.now() + 86400000 || !timesOf(rx).includes(time)) return res.status(400).json({ error: 'This dose is not on the schedule' });
+  const dose = { patient: p._id, prescription: rx._id, day, time };
+  if (status === 'open') { await DoseLog.deleteOne(dose); }
+  else if (['taken', 'skipped'].includes(status)) { await DoseLog.updateOne(dose, { $set: { status, by: req.user.id } }, { upsert: true }); }
+  else return res.status(400).json({ error: 'Choose taken, skipped or open' });
+  await audit(req, 'patient.dose_logged', p._id, { rxId: rx._id, day, time, status });
+  res.json({ ...dose, status });
+}));
+
+app.patch('/api/patients/:id/prescriptions/:rxId/times', authenticate, allow('doctor', 'admin', 'patient', 'caregiver'), ah(async (req, res) => {
+  if (!(await canAccess(req, req.params.id))) return res.status(403).json({ error: 'Not authorized for this patient' });
+  const p = await Patient.findById(req.params.id);
+  const rx = (p.prescriptions || []).id(req.params.rxId);
+  if (!rx) return res.status(404).json({ error: 'Prescription not found' });
+  const times = cleanTimes(req.body.times);
+  // The number of doses is the doctor's decision. Patients and caregivers only move the times.
+  const count = timesOf(rx).length;
+  if (!times?.length || (['patient', 'caregiver'].includes(req.user.role) && times.length !== count)) return res.status(400).json({ error: `Give ${count} different times like 08:00` });
+  rx.times = times;
+  await p.save();
+  await audit(req, 'patient.dose_times_changed', p._id, { rxId: rx._id, times });
   res.json(p);
 }));
 
@@ -262,44 +304,25 @@ app.post('/api/eeg/upload', authenticate, allow('doctor', 'admin'), upload.singl
     if (!req.file) return res.status(400).json({ error: 'An EDF EEG file is required' });
     if (!(await canAccess(req, req.body.patientId))) return res.status(403).json({ error: 'Not authorized for this patient' });
     const form = new FormData();
+    if (req.body.extraCleaning === 'true') form.append('extra_cleaning', 'true');
     form.append('file', new Blob([req.file.buffer], { type: 'application/octet-stream' }), req.file.originalname);
-    const ml = await fetch(`${process.env.ML_SERVICE_URL || 'http://localhost:8001'}/infer`, {
+    const ml = await fetch(`${ML_URL()}/infer`, {
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(120000)
     });
     const result = await ml.json();
     if (!ml.ok) return res.status(ml.status).json({ error: result.detail?.error || result.error || 'ML inference failed', message: result.detail?.message || result.message || 'No inference result was produced' });
-    const s = await EEGSession.create({
-      patient: req.body.patientId,
-      uploadedBy: req.user.id,
+    const saved = await storeResult({
+      patientId: req.body.patientId,
+      userId: req.user.id,
       sourceName: req.file.originalname,
-      status: 'processed',
-      samplingRate: result.sampling_rate,
-      channels: result.channels.length,
-      preprocessing: { pipeline: 'MNE EEG pick, 0.5–40 Hz bandpass, 128 Hz resample, z-score', state: 'complete' }
-    });
-    const a = await Analysis.create({
-      patient: req.body.patientId,
-      session: s._id,
+      result,
       label: 'Research seizure-score analysis — clinician review required',
-      confidence: result.summary.max_score,
-      probabilities: { maxSeizureScore: result.summary.max_score, threshold: result.summary.threshold },
-      timeline: result.timeline,
-      waveform: result.waveform,
-      multichannel_waveform: result.multichannel_waveform,
-      explanation: [result.notice],
-      modelVersion: result.model_version || 'artifact-backed',
-      modelState: result.model_state
+      pipeline: `${result.extra_cleaning ? 'Mains notch and eye-blink removal, ' : ''}0.5–40 Hz bandpass, 128 Hz resample, z-score`
     });
-    await TwinSnapshot.create({
-      patient: req.body.patientId,
-      sourceAnalysis: a._id,
-      trend: result.summary.confirmed_seizure_windows > 0 ? 'monitor' : 'stable',
-      state: { lastUpload: req.file.originalname, modelState: 'Trained research model', maxSeizureScore: result.summary.max_score, clinicalAction: 'Clinician review required; not a diagnosis.' }
-    });
-    await audit(req, 'eeg.inferred', s._id, { name: req.file.originalname });
-    res.status(201).json({ session: s, analysis: a, notice: result.notice });
+    await audit(req, 'eeg.inferred', saved.session._id, { name: req.file.originalname });
+    res.status(201).json(saved);
   } catch (error) {
     next(error);
   }
@@ -330,8 +353,9 @@ app.get('/api/analyses', authenticate, allow('admin', 'doctor', 'patient', 'care
 
   const [analyses, total] = await Promise.all([
     Analysis.find(patientFilter)
+      .select(LIST_FIELDS)
       .populate('patient', 'fullName mrn assignedDoctor')
-      .populate('session', 'sourceName samplingRate createdAt')
+      .populate('session', SESSION_FIELDS)
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit),
@@ -429,7 +453,7 @@ app.post('/api/eeg/simulate', authenticate, allow('doctor', 'admin'), ah(async (
 
   let ml;
   try {
-    ml = await fetch(`${process.env.ML_SERVICE_URL || 'http://localhost:8001'}/simulate`, {
+    ml = await fetch(`${ML_URL()}/simulate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode }),
@@ -443,47 +467,17 @@ app.post('/api/eeg/simulate', authenticate, allow('doctor', 'admin'), ah(async (
   if (!ml.ok) return res.status(ml.status).json({ error: result.detail?.message || 'ML inference failed' });
 
   const sourceName = `Synthetic EEG (${mode === 'seizure' ? 'seizure pattern' : 'normal background'})`;
-  const eventFound = result.summary.confirmed_seizure_windows > 0;
-  const s = await EEGSession.create({
-    patient: patientId,
-    uploadedBy: req.user.id,
+  const saved = await storeResult({
+    patientId,
+    userId: req.user.id,
     sourceName,
     synthetic: true,
-    status: 'processed',
-    samplingRate: result.sampling_rate,
-    channels: result.channels.length,
-    preprocessing: { pipeline: 'Synthetic signal, 0.5–40 Hz bandpass, 128 Hz resample, z-score', state: 'complete' }
+    result,
+    label: `Synthetic demo: ${result.summary.confirmed_seizure_windows > 0 ? 'model flagged a seizure-like interval' : 'no sustained seizure-like interval flagged'}`,
+    pipeline: 'Synthetic signal, 0.5–40 Hz bandpass, 128 Hz resample, z-score'
   });
-
-  const a = await Analysis.create({
-    patient: patientId,
-    session: s._id,
-    label: `Synthetic demo: ${eventFound ? 'model flagged a seizure-like interval' : 'no sustained seizure-like interval flagged'}`,
-    confidence: result.summary.max_score,
-    probabilities: { maxSeizureScore: result.summary.max_score, threshold: result.summary.threshold },
-    timeline: result.timeline,
-    waveform: result.waveform,
-    multichannel_waveform: result.multichannel_waveform,
-    explanation: [result.notice],
-    modelVersion: result.model_version || 'artifact-backed',
-    modelState: result.model_state
-  });
-
-  await TwinSnapshot.create({
-    patient: patientId,
-    sourceAnalysis: a._id,
-    trend: eventFound ? 'monitor' : 'stable',
-    state: {
-      lastUpload: sourceName,
-      synthetic: true,
-      modelState: 'Trained research model',
-      maxSeizureScore: result.summary.max_score,
-      clinicalAction: 'Synthetic demo recording; no clinical action.'
-    }
-  });
-
-  await audit(req, 'eeg.simulated', s._id, { mode });
-  res.status(201).json({ session: s, analysis: a, notice: result.notice });
+  await audit(req, 'eeg.simulated', saved.session._id, { mode });
+  res.status(201).json(saved);
 }));
 
 app.use((error, req, res, next) => {

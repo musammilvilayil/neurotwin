@@ -58,6 +58,7 @@ export function Analyses({
   // Detection workbench state
   const [focusedId, setFocusedId] = useState('');
   const [inspectThreshold, setInspectThreshold] = useState(null);
+  const [extraCleaning, setExtraCleaning] = useState(false);
 
   const focusedAnalysis = useMemo(() => {
   const found = safeAnalyses.find((a) => a._id === focusedId);
@@ -113,6 +114,7 @@ const handleUpload = async (e) => {
   setProgress(5);
 
   const formData = new FormData();
+  formData.append('extraCleaning', String(extraCleaning));
   formData.append('eeg', file);
   formData.append('patientId', selectedPatientId);
 
@@ -348,6 +350,14 @@ return (
                   {uploadError}
                 </Alert>
               )}
+
+              <label className="row" style={{ gap: 8, fontSize: 13, alignItems: 'flex-start' }}>
+                <input type="checkbox" checked={extraCleaning} onChange={(e) => setExtraCleaning(e.target.checked)} style={{ marginTop: 3 }} />
+                <span>
+                  Extra cleaning: 50/60 Hz notch filter and eye-blink removal
+                  <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>Takes longer. The model was not trained on signals cleaned this way, so it can mark more false events.</span>
+                </span>
+              </label>
 
               <div className="between">
                 <span className="muted" style={{ fontSize: 12.5 }}>

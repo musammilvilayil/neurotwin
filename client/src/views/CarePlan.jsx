@@ -5,6 +5,7 @@ import {
 import {
   Badge, Card, CardHead, EmptyState, Field, PageHeader,
 } from '../components/ui.jsx';
+import { MedicineLog } from '../components/Medicines.jsx';
 import { dateLabel, dayLabel } from '../lib/api.js';
 
 const DIAGNOSIS_PRESETS = [
@@ -68,6 +69,7 @@ export function CarePlan({
   onUpdateRxStatus,
   onUpdateApptStatus,
   onCreateNote,
+  token,
 }) {
   const isClinician = ['doctor', 'admin'].includes(user?.role);
   const patient = overview?.patient || patients.find((p) => p._id === selectedPatientId) || patients[0];
@@ -632,6 +634,8 @@ export function CarePlan({
               )}
             </Card>
           </div>
+
+          <MedicineLog user={user} patientId={patient._id} token={token} />
 
           {/* Clinical Notes Section */}
           <Card>

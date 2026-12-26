@@ -97,6 +97,16 @@ async function main() {
     serverEnv.MONGODB_URI = '';
   }
 
+  const secure = process.argv.includes('--https');
+  const web = (secure ? 'https' : 'http') + '://localhost:5173';
+  if (secure) {
+    const made = spawnSync(process.execPath, [path.join(root, 'server', 'scripts', 'make-cert.js')], { stdio: 'inherit', windowsHide: true });
+    if (made.status !== 0) throw new Error('The certificate could not be made.');
+    const tls = { TLS_KEY_FILE: path.join(root, 'server', 'certs', 'localhost.key'), TLS_CERT_FILE: path.join(root, 'server', 'certs', 'localhost.crt') };
+    Object.assign(serverEnv, tls, { CLIENT_ORIGIN: web });
+    Object.assign(process.env, tls);
+  }
+
   writeFileSync(pidFile, String(process.pid) + '\n');
   process.on('SIGINT', () => stop(0));
   process.on('SIGTERM', () => stop(0));
@@ -107,13 +117,13 @@ async function main() {
   start('React frontend (5173)', npm, ['run', 'dev', '--prefix', 'client', '--', '--host', '127.0.0.1'], root);
 
   console.log('\nNeuroTwin services are launching:');
-  console.log('  Frontend:  http://localhost:5173');
-  console.log('  Backend:   http://localhost:5000');
+  console.log('  Frontend:  ' + web);
+  console.log('  Backend:   ' + web.replace('5173', '5000'));
   console.log('  ML health: http://localhost:8001/health');
   console.log('\nPress Ctrl+C to stop all services.');
   setTimeout(() => {
     const open = isWin
-      ? spawn('cmd', ['/c', 'start', '', 'http://localhost:5173'], { stdio: 'ignore', windowsHide: true })
+      ? spawn('cmd', ['/c', 'start', '', web], { stdio: 'ignore', windowsHide: true })
       : null;
     if (open) open.unref();
   }, 2500);

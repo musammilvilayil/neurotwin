@@ -88,6 +88,7 @@ export const previewSeconds = (input = []) => {
     const first = Array.isArray(input[0]) ? input[0] : input;
     return first.length === 1280 ? 10 : 15;
   }
+  if (input?.preview_seconds) return input.preview_seconds;
   const ch = input?.multichannel_waveform?.[0] || input?.waveform || [];
   return ch.length === 1280 ? 10 : 15;
 };

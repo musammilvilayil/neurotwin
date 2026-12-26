@@ -449,6 +449,15 @@ test('22d. Patient overview: no wellness score without recordings, and recording
   const { body } = await overview(empty._id);
   assert.equal(body.wellness.score, 80);
   assert.equal(body.analyses[0].session.sourceName, 'night.edf');
+  assert.equal(body.wellness.status, 'No Events Marked');
+
+  // A later normal recording must not hide an earlier event, and only a review changes the status.
+  const old = await Analysis.create({ patient: empty._id, session: session._id, confidence: 0.9, modelState: 'trained_research_model', timeline: [{ confirmed_seizure: true }], createdAt: new Date('2026-01-01') });
+  const status = async () => { const { wellness } = (await overview(empty._id)).body; return [wellness.score, wellness.status]; };
+  assert.deepEqual(await status(), [15, 'Review Recommended']);
+  old.clinicianReview = 'reviewed';
+  await old.save();
+  assert.deepEqual(await status(), [15, 'Event Reviewed']);
   await Promise.all([Analysis.deleteMany({ patient: empty._id }), session.deleteOne(), empty.deleteOne()]);
 });
 

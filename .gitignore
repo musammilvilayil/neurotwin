@@ -31,3 +31,5 @@ services/ml/data/processed-full/
 
 # Private notes and guides: keep on this PC only
 docs/*.pdf
+docs/*.mp4
+server/certs/

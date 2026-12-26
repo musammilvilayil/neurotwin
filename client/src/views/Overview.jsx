@@ -163,7 +163,7 @@ export function Overview({
               <div>
                 <div className="row" style={{ gap: 8 }}>
                   <h2 style={{ fontSize: 16, fontWeight: 650 }}>Subject Continuity & Wellness Summary</h2>
-                  <Badge tone={overview.wellness.score == null ? 'neutral' : overview.wellness.status === 'Review Recommended' ? 'warning' : 'success'} dot>
+                  <Badge tone={{ 'Review Recommended': 'warning', 'No Events Marked': 'success' }[overview.wellness.status] || 'neutral'} dot>
                     {overview.wellness.status || 'Monitored'}
                   </Badge>
                 </div>

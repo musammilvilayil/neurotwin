@@ -6,6 +6,7 @@ import {
   Badge, Card, CardHead, EmptyState, Meter, MetricCard, PageHeader, ResearchNotice,
 } from '../components/ui.jsx';
 import { EEGPanel, LineChart, ScoreTimeline } from '../components/charts.jsx';
+import { BaselineCard } from '../components/Insights.jsx';
 import { AnalysisTable, ResultBadge } from '../components/AnalysisTable.jsx';
 import { dateLabel, dayLabel, percent, clock } from '../lib/api.js';
 import { confirmedEvents, durationOf, outcomeKeyOf, previewSeconds, scoreOf, sourceOf, thresholdOf } from '../lib/eeg.js';
@@ -261,6 +262,8 @@ export function DigitalTwin({
               </div>
             </Card>
           </div>
+
+          <BaselineCard baseline={overview?.baseline} />
 
           {/* Longitudinal Trajectory + Latest Waveform */}
           <div className="grid grid-12">

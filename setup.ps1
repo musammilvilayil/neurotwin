@@ -3,12 +3,13 @@
 #   setup.bat            check the tools, install what is missing, then start
 #   setup.bat -NoStart   install only
 #   RUN-NEUROTWIN.bat            start (later, for daily use)
+#   RUN-NEUROTWIN.bat -Https     start on https://localhost:5173 (the browser shows a warning)
 #
 # Tools are downloaded from their official sites in a fixed version and checked by their SHA-256 hash.
 # They go to %USERPROFILE%\.project-tools and change nothing else on the computer. No administrator is needed unless the
 # Microsoft Visual C++ runtime is missing: then Windows asks for permission once.
 # Finished steps are skipped, so setup.bat can be run again after an interruption.
-param([switch]$NoStart, [switch]$Start)
+param([switch]$NoStart, [switch]$Start, [switch]$Https)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -210,7 +211,8 @@ function Start-Project {
         Start-MongoDB $data 27118 ''
         $env:MONGODB_URI = $address
     }
-    Invoke-Checked 'NeuroTwin' { node.exe scripts/dev-all.mjs }
+    [string[]]$options = @(if ($Https) { '--https' })
+    Invoke-Checked 'NeuroTwin' { node.exe scripts/dev-all.mjs @options }
 }
 
 try {

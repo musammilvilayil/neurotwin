@@ -37,5 +37,28 @@
   "temporal_post_processing": "consecutive_window_confirmation",
   "research_only": true,
   "notice": "Research only; not for diagnosis or treatment decisions.",
-  "trained_at_utc": "2026-11-03T09:05:15.607182+00:00"
+  "trained_at_utc": "2026-11-03T09:05:15.607182+00:00",
+  "calibration": {
+    "method": "platt",
+    "slope": 2.1072565654687323,
+    "offset": -2.067229827600415,
+    "subject": "chb01",
+    "windows": 3112,
+    "seizure_windows": 50,
+    "error_before": 0.08637,
+    "error_after": 0.00125,
+    "check": {
+      "subjects": [
+        "chb02",
+        "chb07"
+      ],
+      "windows": 1547,
+      "seizure_windows": 31,
+      "error_before": 0.07568,
+      "error_after": 0.0084,
+      "high_from": 0.9,
+      "high_windows": 22,
+      "high_seizures": 19
+    }
+  }
 }

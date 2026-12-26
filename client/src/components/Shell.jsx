@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import {
   Activity, BarChart3, Brain, Building2, ChevronsLeft, ChevronsRight, FileText, Gauge, LayoutDashboard,
-  LogOut, Menu, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, UserCog, Users, X, Check
+  LogOut, Menu, Radio, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, UserCog, Users, X, Check
 } from 'lucide-react';
 import { initials, roleLabels, percent } from '../lib/api.js';
 import { scoreOf, sourceOf } from '../lib/eeg.js';
@@ -15,6 +15,7 @@ export const NAV = [
   { id: 'patients', label: 'Subjects / Patients', icon: Users, group: 'Workspace', roles: ['doctor', 'admin'] },
   { id: 'analyses', label: 'EEG Analysis', icon: Activity, group: 'Workspace', roles: RESEARCH },
   { id: 'detection', label: 'Seizure Detection', icon: ShieldAlert, group: 'Workspace', roles: RESEARCH },
+  { id: 'live', label: 'Live Monitoring', icon: Radio, group: 'Workspace', roles: RESEARCH },
   { id: 'twin', label: 'Digital Twin', icon: Brain, group: 'Workspace', roles: RESEARCH },
   { id: 'notes', label: 'Care Plan & Rx', icon: FileText, group: 'Workspace', roles: RESEARCH },
   { id: 'reports', label: 'Reports', icon: BarChart3, group: 'Insights', roles: RESEARCH },

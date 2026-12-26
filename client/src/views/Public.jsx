@@ -195,7 +195,7 @@ function Login({ onLogin, onBack }) {
                   <button type="button" key={role} className="chip-btn" onClick={() => setIdentifier(role)}>{roleLabels[role]}</button>
                 ))}
               </div>
-              <span>Password for all demo accounts: <b className="mono">DemoPass123!</b></span>
+              <span>The demo password is already filled in.</span>
             </div>
             <button type="button" className="btn btn-ghost" onClick={onBack}>← Back to website</button>
           </form>

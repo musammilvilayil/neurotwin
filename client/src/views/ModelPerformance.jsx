@@ -230,6 +230,35 @@ export function ModelPerformance({ modelStatus }) {
         </Card>
       </div>
 
+      {modelStatus?.second_model && (
+        <Card>
+          <CardHead title="Second model: CNN-LSTM" subtitle="Gives a second opinion on every uploaded recording. The main CNN decides which events are marked." />
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>Model</th><th className="num">Training patients</th><th className="num">Seizure windows found</th><th className="num">High windows that were right</th></tr></thead>
+            <tbody>
+              <tr><td>CNN (main), single windows</td><td className="num mono">21</td><td className="num mono">{percent(evaluation.windowLevel.recall)}</td><td className="num mono">{percent(evaluation.windowLevel.precision)}</td></tr>
+              <tr><td>CNN-LSTM, single windows</td><td className="num mono">{modelStatus.second_model.training_patients}</td><td className="num mono">{percent(modelStatus.second_model.recall)}</td><td className="num mono">{percent(modelStatus.second_model.precision)}</td></tr>
+            </tbody>
+          </table></div>
+          <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Both were tested on patients chb02 and chb07, but with a different number of recordings and training patients. This is not a fair contest between the two designs.</p>
+        </Card>
+      )}
+
+      {modelStatus?.model_metadata?.calibration?.check && (() => {
+        const { subject, check } = modelStatus.model_metadata.calibration;
+        return (
+          <Card>
+            <CardHead title="Confidence calibration" subtitle="Corrects the score so that it can be read as a chance (Platt scaling)" />
+            <p style={{ fontSize: 13.5 }}>
+              Average gap between the stated chance and what really happened, on {check.windows} windows of the test patients: <strong>{percent(check.error_before)}</strong> before, <strong>{percent(check.error_after)}</strong> after.
+            </p>
+            <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
+              Fitted on patient {subject}, who is also in the training data as chb21. Above {percent(check.high_from, 0)} it still promises too much: {check.high_seizures} of {check.high_windows} such windows were seizures. The app shows that count there instead of a percentage. The check has only {check.seizure_windows} seizure windows, so it is a rough guide. Marked events do not change.
+            </p>
+          </Card>
+        );
+      })()}
+
       {/* Explicit Research Limitations */}
       <Card>
         <CardHead

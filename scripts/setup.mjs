@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,7 +42,10 @@ if (nodeMajor < 20) throw new Error('Node.js 20 or newer is required.');
 
 console.log('NeuroTwin setup: Node.js ' + process.version + ', Python 3.11');
 for (const directory of ['server', 'client']) {
-  if (!existsSync(path.join(root, directory, 'node_modules'))) {
+  const { dependencies = {}, devDependencies = {} } = JSON.parse(readFileSync(path.join(root, directory, 'package.json'), 'utf8'));
+  // Also true after an update of the project added a package.
+  const missing = Object.keys({ ...dependencies, ...devDependencies }).some(name => !existsSync(path.join(root, directory, 'node_modules', name)));
+  if (missing) {
     run(npm, ['install', '--prefix', directory]);
   } else {
     console.log('JavaScript dependencies already present: ' + directory);
@@ -76,6 +79,11 @@ if (!existsSync(envPath)) {
   if (!existsSync(examplePath)) throw new Error('server/.env.example is missing.');
   copyFileSync(examplePath, envPath);
   console.log('Created server/.env. Review JWT_SECRET before exposing the app beyond localhost.');
+}
+
+if (!/^DATA_ENCRYPTION_KEY=.+/m.test(readFileSync(envPath, 'utf8'))) {
+  appendFileSync(envPath, '\nDATA_ENCRYPTION_KEY=' + randomBytes(32).toString('hex') + '\n');
+  console.log('Added DATA_ENCRYPTION_KEY to server/.env. Keep a copy: without it the stored patient text cannot be read.');
 }
 
 console.log('\nSetup complete. Start everything with: npm run dev:all');

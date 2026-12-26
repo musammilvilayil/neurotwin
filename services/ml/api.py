@@ -5,25 +5,29 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+import mne
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from tensorflow import keras
 
-from preprocessing import load_edf, preprocess, windows
+from calibrate import apply_platt
+from explain import BANDS, band_powers, band_summary, explain_window
+from preprocessing import load_edf, preprocess, remove_mains_and_blinks, windows
 from simulate import synthetic_raw
 
 app = FastAPI(title="NeuroTwin ML Service", version="1.2.1")
 ARTIFACT_DIR = Path(os.getenv("MODEL_ARTIFACT_DIR", "artifacts"))
+# The earlier CNN-LSTM. It scores the same windows as a second opinion and never decides an event.
+LSTM_DIR = Path(os.getenv("LSTM_ARTIFACT_DIR", "artifacts-baseline-backup"))
 MAX_EDF_BYTES = 100 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 1024 * 1024
-_MODEL = None
-_MODEL_KEY = None
+_MODELS = {}
 
 
-def artifacts():
-    model_path = ARTIFACT_DIR / "model.keras"
-    metadata_path = ARTIFACT_DIR / "metadata.json"
+def artifacts(folder: Path = ARTIFACT_DIR):
+    model_path = folder / "model.keras"
+    metadata_path = folder / "metadata.json"
     if not model_path.is_file() or not metadata_path.is_file():
         return None, None
     try:
@@ -36,15 +40,13 @@ def artifacts():
 
 
 def get_model(model_path: Path):
-    global _MODEL, _MODEL_KEY
     try:
         key = (str(model_path.resolve()), model_path.stat().st_mtime_ns)
-        if _MODEL is None or _MODEL_KEY != key:
-            _MODEL = keras.models.load_model(model_path)
-            _MODEL_KEY = key
+        if key not in _MODELS:
+            _MODELS[key] = keras.models.load_model(model_path)
+        return _MODELS[key]
     except (OSError, ValueError, TypeError) as exc:
         raise HTTPException(503, "The installed research model could not be loaded.") from exc
-    return _MODEL
 
 
 def normalise_channel(name: str) -> str:
@@ -120,6 +122,31 @@ def temporal_consecutive_confirmation(scores: np.ndarray, threshold: float, min_
     return confirmed
 
 
+def second_model_card():
+    """Name and saved test results of the CNN-LSTM, or None when it is not installed."""
+    path, metadata = artifacts(LSTM_DIR)
+    if not path:
+        return None
+    try:
+        saved = json.loads((LSTM_DIR / "evaluation.json").read_text(encoding="utf-8"))
+        test, trained_on = saved["test"], len(saved["subjects"]["train"])
+        results = {"recall": test["recall"], "precision": test["precision"], "training_patients": trained_on}
+    except (OSError, ValueError, KeyError):
+        results = {}
+    return {"name": "CNN-LSTM", "model_version": metadata.get("model_version"), "threshold": metadata.get("threshold"), **results}
+
+
+def second_opinion(X, metadata):
+    """Score the windows with the CNN-LSTM. A problem here never stops the main result."""
+    path, second = artifacts(LSTM_DIR)
+    if not path or second.get("channels") != metadata.get("channels") or second.get("window_samples") != X.shape[1]:
+        return None
+    scores = get_model(path).predict(X, batch_size=32, verbose=0)[:, 1]
+    marked = temporal_consecutive_confirmation(scores, second["threshold"], int(metadata.get("min_consecutive_windows", 2)))
+    return {**second_model_card(), "scores": [round(float(v), 5) for v in scores],
+            "confirmed": [bool(v) for v in marked], "max_score": round(float(scores.max()), 5)}
+
+
 @app.get("/health")
 def health():
     model_path, metadata = artifacts()
@@ -128,6 +155,7 @@ def health():
         "service": "neurotwin-ml",
         "model_state": "ready" if model_path else "not_ready",
         "model_metadata": metadata,
+        "second_model": second_model_card(),
         "clinical_boundary": "Research only. Not for diagnosis, treatment, or ruling out seizures.",
     }
 
@@ -173,7 +201,7 @@ def require_model():
     return model_path, metadata
 
 
-def run_inference(raw_source, model_path: Path, metadata: dict):
+def run_inference(raw_source, model_path: Path, metadata: dict, extra_cleaning: bool = False):
     """Preprocess a recording and score it with the installed model.
 
     raw_source takes the model's channel names and returns an MNE Raw. Uploads and
@@ -210,7 +238,10 @@ def run_inference(raw_source, model_path: Path, metadata: dict):
     try:
         raw = raw_source(required_channels)
         selected = select_model_channels(raw, required_channels)
-        cleaned, data = preprocess(selected, resample_hz=sample_rate)
+        cleaning = None
+        if extra_cleaning:
+            selected, cleaning = remove_mains_and_blinks(selected)
+        cleaned, data = preprocess(selected, metadata.get("low_hz", 0.5), metadata.get("high_hz", 40.0), sample_rate)
         actual_sample_rate = float(cleaned.info["sfreq"])
         X, _, starts = windows(data, actual_sample_rate, [], window_seconds, window_seconds)
     except HTTPException:
@@ -250,6 +281,11 @@ def run_inference(raw_source, model_path: Path, metadata: dict):
     confirmed = temporal_consecutive_confirmation(scores, threshold, min_consecutive=min_consecutive)
     raw_detected = int((scores >= threshold).sum())
     confirmed_detected = int(confirmed.sum())
+    shares = band_powers(X, actual_sample_rate)
+    background = shares[confirmed == 0]
+    calibration = metadata.get("calibration")
+    # Explain the strongest window of a marked event, or the strongest window when nothing is marked.
+    peak = int(np.argmax(np.where(confirmed == 1, scores, -1))) if confirmed_detected else int(np.argmax(scores))
 
     return {
         "model_state": "trained_research_model",
@@ -268,6 +304,15 @@ def run_inference(raw_source, model_path: Path, metadata: dict):
             }
             for start, score, conf in zip(starts, scores, confirmed)
         ],
+        "frequency_bands": {
+            "limits_hz": {name: list(limits) for name, limits in BANDS.items()},
+            "windows": [[round(float(v), 4) for v in row] for row in shares],
+            "background": band_summary(background) if len(background) else None,
+        },
+        "window_explanation": explain_window(model, X[peak], starts[peak], required_channels, actual_sample_rate, shares[peak]),
+        "second_opinion": second_opinion(X, metadata),
+        "calibrated_max_score": round(float(apply_platt(scores.max(), calibration)), 5) if calibration and not cleaning else None,
+        "extra_cleaning": cleaning,
         "summary": {
             "max_score": round(float(scores.max()), 5),
             "windows_at_or_above_research_threshold": raw_detected,
@@ -286,14 +331,42 @@ def run_inference(raw_source, model_path: Path, metadata: dict):
 
 
 @app.post("/infer")
-async def infer(file: UploadFile = File(...)):
+async def infer(file: UploadFile = File(...), extra_cleaning: bool = Form(False)):
     """Return per-window experimental scores only when trained artifacts exist."""
     validate_edf_name(file)
     model_path, metadata = require_model()
     with TemporaryDirectory(prefix="neurotwin-edf-") as directory:
         temp_path = Path(directory) / "upload.edf"
         await save_upload(file, temp_path)
-        return run_inference(lambda _: load_edf(temp_path), model_path, metadata)
+        return run_inference(lambda _: load_edf(temp_path), model_path, metadata, extra_cleaning)
+
+
+@app.post("/infer-live")
+async def infer_live(file: UploadFile = File(...), sampling_rate: float = Form(...)):
+    """Score the newest 10 seconds of a running recording.
+
+    The body holds the last seconds as little-endian float32 microvolts, all channels of one
+    moment after another, in the order of the model's channels. Older seconds are context for
+    the filter and the normalisation. An uploaded file is normalised over the whole recording,
+    so its scores can differ from the live ones.
+    """
+    model_path, metadata = require_model()
+    channels, seconds = metadata["channels"], float(metadata["window_seconds"])
+    body = await file.read(MAX_EDF_BYTES + 1)
+    if not 100 <= sampling_rate <= 2000:
+        raise HTTPException(422, "The sampling rate must be between 100 and 2000 Hz.")
+    if len(body) > MAX_EDF_BYTES or len(body) % (4 * len(channels)):
+        raise HTTPException(422, "The live samples do not fit the model's channels.")
+    samples = np.frombuffer(body, dtype="<f4").reshape(-1, len(channels))
+    if len(samples) < sampling_rate * seconds or not np.isfinite(samples).all():
+        raise HTTPException(422, "At least 10 seconds of valid samples are needed.")
+    raw = mne.io.RawArray(samples.T.astype(float) * 1e-6, mne.create_info(channels, sampling_rate, "eeg"), verbose=False)
+    cleaned, data = preprocess(raw, metadata.get("low_hz", 0.5), metadata.get("high_hz", 40.0), float(metadata["sampling_rate"]))
+    window = data[-int(metadata["window_samples"]):][None]
+    score = float(get_model(model_path).predict(window, verbose=0)[0, 1])
+    share = band_powers(window, float(cleaned.info["sfreq"]))[0]
+    return {"score": round(score, 5), "threshold": metadata["threshold"], "model_version": metadata.get("model_version"),
+            "bands": [round(float(v), 4) for v in share], "waveform": np.round(window[0, ::16].T, 3).tolist()}
 
 
 class SimulationRequest(BaseModel):
@@ -308,5 +381,6 @@ def simulate(request: SimulationRequest):
     return {
         **result,
         "synthetic": True,
+        "calibrated_max_score": None,  # a chance of seizure means nothing for a made-up signal
         "notice": "Synthetic EEG signal scored by the installed research model. Not patient data and not evidence of model accuracy.",
     }

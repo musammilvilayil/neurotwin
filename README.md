@@ -160,3 +160,15 @@ This automatically installs missing JavaScript dependencies, creates the Python 
 Stop everything with `npm run stop:all` or press `Ctrl+C` in the launcher terminal. You can also double-click `RUN-NEUROTWIN.bat` on Windows.
 
 For repeatable setup without starting services, run `npm run setup`. If you use a persistent local/Atlas MongoDB, set `MONGODB_URI` in `server/.env`. The launcher never creates a trained model: if compatible `model.keras` and `metadata.json` artifacts are absent, the ML API starts in `not_ready` state and does not fabricate predictions.
+
+## Explanations, live monitoring and encryption
+
+- **Why this score:** `services/ml/explain.py` gives Grad-CAM over time, Shapley values per lead (permutation sampling, 12 orders) and the power in five frequency bands (0.5 to 40 Hz).
+- **Second opinion:** the earlier CNN-LSTM in `services/ml/artifacts-baseline-backup` scores the same windows. It never decides an event. It was trained on 3 patients and is weaker than the main CNN.
+- **Extra cleaning (optional):** 50/60 Hz notch and eye-blink removal with ICA. The model was not trained on signals cleaned this way, so it is off by default. In one of four real files it added a false event.
+- **Patient baseline:** `server/src/baseline.js` compares the newest real recording with the patient's earlier recordings without a marked event. It needs at least 10 minutes of them.
+- **Medicine log:** patients and caregivers log doses. Reminders show only while the app is open.
+- **Live monitoring:** WebSocket `/api/live`. The message format is described at the top of `server/src/live.js`. The browser replays an EDF file; no EEG machine has been connected or tested.
+- **Encryption:** names, dates of birth, diagnoses, medicines, notes and hospital records are stored with AES-256-GCM. The key is `DATA_ENCRYPTION_KEY` in `server/.env`; `npm run setup` adds it. Keep a copy, because without it the stored text cannot be read. MRN, user accounts, file names, scores and EEG previews are not encrypted.
+- **HTTPS:** `RUN-NEUROTWIN.bat -Https` (or `npm run dev:https` with your own MongoDB) serves the app on https://localhost:5173 with a self-made certificate, so the browser shows a warning. A public server needs a real certificate.
+- **Calibration:** `python calibrate.py --data-dir data/chbmit/chb01 --check-dir data/real-eeg` in `services/ml` turns scores into calibrated chances and writes the result to `artifacts/metadata.json`. It was fitted on 9 recordings of chb01 (01, 02, 03, 04, 15, 16, 18, 21, 26). On five recordings of the test patients the calibration error fell from 7.6% to 0.8%. Above 90% it still promises too much (19 of 22 windows were seizures), so the app shows that count there. chb01 and the training patient chb21 are the same person. Synthetic recordings and recordings with extra cleaning get no calibrated chance.

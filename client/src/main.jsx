@@ -9,6 +9,7 @@ import { api } from './lib/api.js';
 import { ToastProvider, useToast } from './components/ui.jsx';
 import { Sidebar, Topbar, navFor } from './components/Shell.jsx';
 import { AnalysisModal } from './components/AnalysisModal.jsx';
+import { DoseReminder } from './components/Medicines.jsx';
 import SpotlightLayer from './components/SpotlightLayer.jsx';
 
 import PublicSite from './views/Public.jsx';
@@ -17,6 +18,7 @@ import { Analyses } from './views/Analyses.jsx';
 import { Patients } from './views/Patients.jsx';
 import { DigitalTwin } from './views/DigitalTwin.jsx';
 import { CarePlan } from './views/CarePlan.jsx';
+import { LiveMonitor } from './views/Live.jsx';
 import { Reports } from './views/Reports.jsx';
 import { ModelPerformance } from './views/ModelPerformance.jsx';
 import { Admin } from './views/Admin.jsx';
@@ -180,6 +182,20 @@ function NeuroTwinApp() {
     }
   }, [user, tab]);
 
+  // Lists carry only a summary, so the full result is fetched when it is opened
+  const openAnalysis = (a) => {
+    setActiveAnalysis(a);
+    if (!a?._id || a.window_explanation) return;
+    api(`/api/analyses/${a._id}`, { token })
+      .then((full) => setActiveAnalysis((prev) => (prev?._id === full._id ? { ...full, clinicianReview: prev.clinicianReview || full.clinicianReview } : prev)))
+      .catch(() => {});
+  };
+
+  // Every page opens at its top
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [tab, token]);
+
   // Login callback from PublicSite
   const handleAuthenticated = (data) => {
     localStorage.setItem('neurotwin_token', data.token);
@@ -264,9 +280,9 @@ function NeuroTwinApp() {
         token,
         body: { status },
       });
-      setAnalyses((prev) => prev.map((a) => (a._id === analysisId ? { ...a, ...updated } : a)));
+      setAnalyses((prev) => prev.map((a) => (a._id === analysisId ? { ...a, clinicianReview: updated.clinicianReview } : a)));
       if (activeAnalysis?._id === analysisId) {
-        setActiveAnalysis((prev) => (prev ? { ...prev, ...updated } : prev));
+        setActiveAnalysis((prev) => (prev ? { ...prev, clinicianReview: updated.clinicianReview } : prev));
       }
       toast.success(`Analysis marked as ${status}.`);
       loadWorkspace(selectedPatientId);
@@ -431,7 +447,7 @@ function NeuroTwinApp() {
           analyses={analyses}
           onNavigate={setTab}
           onSelectPatient={setSelectedPatientId}
-          onSelectAnalysis={(a) => setActiveAnalysis(a)}
+          onSelectAnalysis={openAnalysis}
           onRefresh={() => {
             loadSystemTelemetry();
             loadWorkspace(selectedPatientId);
@@ -444,6 +460,7 @@ function NeuroTwinApp() {
         />
 
         <main className="content">
+          <DoseReminder user={user} patientId={selectedPatientId} token={token} />
           {tab === 'overview' && (
             <Overview
               user={user}
@@ -460,7 +477,7 @@ function NeuroTwinApp() {
               onNavigate={setTab}
               onSimulate={handleSimulate}
               simulating={simulating}
-              onViewAnalysis={(a) => setActiveAnalysis(a)}
+              onViewAnalysis={openAnalysis}
               onDownloadReport={handleDownloadReport}
               onOpenEnroll={() => {
                 setTab('patients');
@@ -502,9 +519,22 @@ function NeuroTwinApp() {
               }}
               onSimulate={handleSimulate}
               simulating={simulating}
-              onViewAnalysis={(a) => setActiveAnalysis(a)}
+              onViewAnalysis={openAnalysis}
               onDownloadReport={handleDownloadReport}
               onToggleReview={handleToggleReview}
+            />
+          )}
+
+          {tab === 'live' && (
+            <LiveMonitor
+              user={user}
+              token={token}
+              patients={patients}
+              selectedPatientId={selectedPatientId}
+              onSelectPatient={setSelectedPatientId}
+              modelStatus={modelStatus}
+              onSaved={() => loadWorkspace(selectedPatientId)}
+              onOpenResult={(id) => openAnalysis({ _id: id })}
             />
           )}
 
@@ -519,7 +549,7 @@ function NeuroTwinApp() {
               onNavigate={setTab}
               onSimulate={handleSimulate}
               simulating={simulating}
-              onViewAnalysis={(a) => setActiveAnalysis(a)}
+              onViewAnalysis={openAnalysis}
               onDownloadReport={handleDownloadReport}
             />
           )}
@@ -535,6 +565,7 @@ function NeuroTwinApp() {
               onUpdateRxStatus={handleUpdateRxStatus}
               onUpdateApptStatus={handleUpdateApptStatus}
               onCreateNote={handleCreateNote}
+              token={token}
             />
           )}
 
@@ -542,7 +573,7 @@ function NeuroTwinApp() {
             <Reports
               analyses={analyses}
               patients={patients}
-              onViewAnalysis={(a) => setActiveAnalysis(a)}
+              onViewAnalysis={openAnalysis}
               onDownloadReport={handleDownloadReport}
             />
           )}
@@ -593,6 +624,7 @@ function NeuroTwinApp() {
         analysis={activeAnalysis}
         patients={patients}
         role={user.role}
+        calibration={modelStatus?.model_metadata?.calibration}
         onClose={() => setActiveAnalysis(null)}
         onDownload={handleDownloadReport}
         onToggleReview={handleToggleReview}

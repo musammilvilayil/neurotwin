@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { SecretString } from './crypto.js';
 const { Schema, model } = mongoose;
 const existing = (name, schema) => mongoose.models[name] || model(name, schema);
 
@@ -24,7 +25,7 @@ const appointmentSchema = new Schema({
   doctor: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   department: { type: Schema.Types.ObjectId, ref: 'HMSDepartment' },
   scheduledAt: { type: Date, required: true, index: true },
-  reason: { type: String, trim: true, maxlength: 1000, default: '' },
+  reason: { ...SecretString, default: '' },
   status: { type: String, enum: ['booked','checked_in','in_consultation','completed','cancelled','no_show'], default: 'booked', index: true },
   tokenNumber: { type: Number, min: 1 },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User' }
@@ -35,10 +36,10 @@ const encounterSchema = new Schema({
   doctor: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   appointment: { type: Schema.Types.ObjectId, ref: 'HMSAppointment' },
   type: { type: String, enum: ['OPD','emergency','follow_up'], default: 'OPD' },
-  chiefComplaint: { type: String, trim: true, maxlength: 2000, default: '' },
-  examination: { type: String, trim: true, maxlength: 5000, default: '' },
-  diagnosis: { type: String, trim: true, maxlength: 2000, default: '' },
-  plan: { type: String, trim: true, maxlength: 5000, default: '' },
+  chiefComplaint: { ...SecretString, default: '' },
+  examination: { ...SecretString, default: '' },
+  diagnosis: { ...SecretString, default: '' },
+  plan: { ...SecretString, default: '' },
   vitals: { bloodPressure: String, pulse: Number, temperatureC: Number, respiratoryRate: Number, spo2: Number, weightKg: Number },
   status: { type: String, enum: ['open','completed'], default: 'open' }
 }, { timestamps: true });
@@ -59,8 +60,8 @@ const admissionSchema = new Schema({
   bed: { type: Schema.Types.ObjectId, ref: 'HMSBed', required: true },
   admittedAt: { type: Date, default: Date.now },
   dischargedAt: Date,
-  admissionReason: { type: String, trim: true, maxlength: 2000, default: '' },
-  dischargeSummary: { type: String, trim: true, maxlength: 5000, default: '' },
+  admissionReason: { ...SecretString, default: '' },
+  dischargeSummary: { ...SecretString, default: '' },
   status: { type: String, enum: ['admitted','discharged','transferred'], default: 'admitted', index: true }
 }, { timestamps: true });
 
@@ -71,7 +72,7 @@ const labOrderSchema = new Schema({
   testName: { type: String, required: true, trim: true },
   priority: { type: String, enum: ['routine','urgent'], default: 'routine' },
   status: { type: String, enum: ['ordered','sample_collected','processing','verified','cancelled'], default: 'ordered', index: true },
-  result: { type: String, trim: true, maxlength: 10000, default: '' },
+  result: { ...SecretString, default: '' },
   resultUnit: { type: String, trim: true, default: '' },
   referenceRange: { type: String, trim: true, default: '' },
   collectedAt: Date,

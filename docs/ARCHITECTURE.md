@@ -1,6 +1,6 @@
 # NeuroTwin Architecture
 
-Authorized EDF upload -> authenticated Express proxy -> MNE preprocessing -> artifact-backed CNN-LSTM -> seizure-score timeline/waveform -> patient Digital Twin snapshot -> role-based dashboards.
+Authorized EDF upload -> authenticated Express proxy -> MNE preprocessing -> artifact-backed 1D CNN (with the earlier CNN-LSTM as a second opinion) -> seizure-score timeline/waveform -> patient Digital Twin snapshot -> role-based dashboards.
 
 ## Roles
 Patient, Doctor, Caregiver, Admin.

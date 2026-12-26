@@ -2,11 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { CheckCircle2, Clock, Download, Sliders, Activity, AlertTriangle } from 'lucide-react';
 import { Modal, Card, CardHead, Badge, ResearchNotice } from './ui.jsx';
 import { EEGPanel, ScoreTimeline } from './charts.jsx';
+import { FrequencyBands, SecondOpinion, WhyThisScore } from './Insights.jsx';
 import { ResultBadge, ReviewBadge } from './AnalysisTable.jsx';
 import { dateLabel, percent, clock } from '../lib/api.js';
 import { scoreOf, thresholdOf, eventsAt, durationOf, previewSeconds, patientOf, sourceOf } from '../lib/eeg.js';
 
-export function AnalysisModal({ analysis, patients = [], role, onClose, onDownload, onToggleReview }) {
+/** Near 100% the calibration promises too much, so the counted result on unseen patients is shown there. */
+const chanceText = (chance, check) => {
+  if (chance == null) return 'Model score, not a calibrated chance';
+  if (check && chance >= check.high_from) return `High: ${check.high_seizures} of ${check.high_windows} such windows were seizures in test patients`;
+  return `Calibrated chance ${chance < 0.01 ? 'under 1%' : percent(chance, 0)}`;
+};
+
+export function AnalysisModal({ analysis, patients = [], role, calibration, onClose, onDownload, onToggleReview }) {
   const baseThreshold = analysis ? thresholdOf(analysis) : 0.6;
   const [threshold, setThreshold] = useState(baseThreshold);
   const [busy, setBusy] = useState(false);
@@ -82,10 +90,13 @@ export function AnalysisModal({ analysis, patients = [], role, onClose, onDownlo
             </div>
           </div>
           <div className="card card-sm">
-            <span className="muted" style={{ fontSize: 12 }}>Peak window probability</span>
+            <span className="muted" style={{ fontSize: 12 }}>Highest window score</span>
             <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="mono">
               {percent(score, 1)}
             </div>
+            <span className="muted" style={{ fontSize: 12, display: 'block' }}>
+              {chanceText(analysis.calibrated_max_score, calibration?.check)}
+            </span>
             <span className="muted" style={{ fontSize: 12 }}>Default threshold {percent(baseThreshold, 0)}</span>
           </div>
           <div className="card card-sm">
@@ -134,6 +145,15 @@ export function AnalysisModal({ analysis, patients = [], role, onClose, onDownlo
           />
           <ScoreTimeline timeline={analysis.timeline || []} threshold={threshold} />
         </Card>
+
+        {analysis.window_explanation && <WhyThisScore explanation={analysis.window_explanation} marked={confirmedAtDefault.length > 0} />}
+
+        {(analysis.frequency_bands || analysis.second_opinion) && (
+          <div className="grid grid-2">
+            {analysis.frequency_bands && <FrequencyBands bands={analysis.frequency_bands} explanation={analysis.window_explanation} />}
+            {analysis.second_opinion && <SecondOpinion opinion={analysis.second_opinion} analysis={analysis} threshold={baseThreshold} />}
+          </div>
+        )}
 
         <div className="grid grid-2">
           <Card>

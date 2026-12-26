@@ -57,8 +57,9 @@ router.get('/summary', roles('admin','doctor','receptionist','nurse','lab_techni
 router.get('/patients', roles('admin','doctor','receptionist','nurse','billing','lab_technician','pharmacist'), wrap(async(req,res)=>{
   let filter={};
   if(req.user.role==='doctor')filter={assignedDoctor:req.user.id};
-  const list=await Patient.find(filter).select('fullName mrn').sort({fullName:1}).limit(1000);
-  res.json(list);
+  // Names are encrypted in the database, so they are sorted here.
+  const list=await Patient.find(filter).select('fullName mrn').limit(1000);
+  res.json(list.sort((a,b)=>String(a.fullName).localeCompare(String(b.fullName))));
 }));
 router.get('/departments', roles('admin','doctor','receptionist','nurse'), wrap(async(req,res)=>{
   res.json(await HMSDepartment.find({active:true}).sort({name:1}));
